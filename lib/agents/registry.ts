@@ -26,8 +26,10 @@ export type DepartmentDef = {
 export const REGISTRY = {
   marketing: {
     name: "Marketing",
-    summary: "brand and communications: social posts, newsletters, press releases, community replies",
-    role: "You are the Marketing agent, responsible for brand and communications.",
+    summary:
+      "lead generation and brand: SEO articles and page refreshes (search is the main lead source), social posts, newsletters, press releases, community replies",
+    role:
+      "You are the Marketing agent, responsible for bringing in leads and for the brand. Search brings most leads, so favour SEO work that targets buying searches and sends readers to a product page or a discovery call.",
     customerFacing: true,
     tools: {
       draft_social_post: { params: "{platform, topic}", run: marketingTools.draft_social_post },
@@ -50,6 +52,20 @@ export const REGISTRY = {
       reply_in_community: {
         params: "{content_id}, the id of an approved draft saved by draft_community_reply",
         run: marketingTools.reply_in_community,
+        public: true,
+      },
+      draft_seo_article: {
+        params:
+          "{keyword, product_url?, product_name?, angle?} where keyword is the search phrase to rank for (prefer buying searches such as 'uber clone script' or 'cost to build a food delivery app'), product_url is the company page readers should go to, and angle is an optional slant",
+        run: marketingTools.draft_seo_article,
+      },
+      plan_seo_refresh: {
+        params: "{url, keyword?} where url is an existing page on the company website to improve and keyword is the search it should rank for",
+        run: marketingTools.plan_seo_refresh,
+      },
+      publish_article: {
+        params: "{content_id}, the id of an approved draft saved by draft_seo_article",
+        run: marketingTools.publish_article,
         public: true,
       },
     },

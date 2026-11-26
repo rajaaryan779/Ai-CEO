@@ -22,6 +22,14 @@ export const ProfileSchema = z.object({
   red_lines: text(2000),
   // Printed in every newsletter footer; send_newsletter refuses without it.
   postal_address: text(300),
+  // SEO articles link back to it and end with a call to action on its contact page.
+  website: z
+    .string({ error: "must be text" })
+    .trim()
+    .regex(/^https:\/\/[^\s/]+\.[^\s/]+(\/\S*)?$/, { error: "must be a full https:// address" })
+    .optional(),
+  // What marketing may spend in total for now (ads, tools, freelancers); agents plan around it.
+  marketing_budget_usd: amount,
   // Health, finance, legal: public content needs an expert reviewer's sign-off
   // (lib/policy/sign-off.ts). Missing means false.
   regulated: z.boolean({ error: "must be true or false" }).optional(),
@@ -43,6 +51,8 @@ export const PROFILE_FIELDS: { key: keyof Profile; label: string }[] = [
   { key: "competitors", label: "Competitors" },
   { key: "red_lines", label: "Red lines (never do)" },
   { key: "postal_address", label: "Postal address" },
+  { key: "website", label: "Website" },
+  { key: "marketing_budget_usd", label: "Marketing budget (USD)" },
 ];
 
 const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");

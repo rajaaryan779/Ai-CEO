@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 type Values = Record<string, string>;
 
-const NUMBER_FIELDS = ["team_size", "cash_usd", "monthly_burn_usd"];
+const NUMBER_FIELDS = ["team_size", "cash_usd", "monthly_burn_usd", "marketing_budget_usd"];
 
 const textareaClass =
   "min-h-20 w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30";
@@ -134,7 +134,7 @@ export function CompanyForm({
             {field("value_proposition", "Why customers choose you")}
             {field("pricing", "Pricing", { hint: "e.g. $12 per user per month, free plan up to 3 users" })}
             {field("competitors", "Competitors")}
-            {field("postal_address", "Postal address", { hint: "Printed in every newsletter footer; newsletters can't be sent without it" })}
+            {field("website", "Website", { hint: "e.g. https://oyelabs.com; SEO articles link back to it and end with its contact page" })}
           </CardContent>
         </Card>
 
@@ -147,6 +147,10 @@ export function CompanyForm({
               {field("cash_usd", "Cash in bank (USD)", { number: true })}
               {field("monthly_burn_usd", "Monthly burn (USD)", { number: true })}
             </div>
+            {field("marketing_budget_usd", "Marketing budget (USD)", {
+              number: true,
+              hint: "Total marketing may spend for now (ads, tools, freelancers). Agents plan around it; every paid action still needs your approval.",
+            })}
             <p className="text-sm">
               Runway:{" "}
               <span className="font-semibold tabular-nums">{runway === null ? "Add cash and burn" : `${runway} months`}</span>

@@ -423,7 +423,7 @@ export default async function Home() {
           </MotionCard>
         )}
 
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {KPIS.map((kpi) => {
             const history = byMetric.get(kpi.metric) ?? [];
             const latest = history.at(-1);

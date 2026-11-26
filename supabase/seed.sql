@@ -4,6 +4,7 @@
 -- data so the agents have something to plan against. Replace them with real numbers
 -- on the Data page and real leads on the Pipeline page.
 -- Left out on purpose because the site doesn't say: cash, monthly burn, staff names.
+-- From the founder (26 Nov 2026): grow leads 20% every week; $50 marketing budget to start.
 
 do $$
 declare
@@ -12,7 +13,7 @@ declare
 begin
   insert into businesses (name, type, goal, profile)
   values ('OyeLabs', 'App development company (clone apps, white-label platforms, custom builds)',
-          'Generate more qualified leads and turn them into booked revenue',
+          'Grow leads 20% every week, mostly from search, and turn them into booked revenue',
           '{
             "mission": "Help founders launch revenue-ready apps fast and grow them for the long term",
             "product": "Ready-made clone app scripts and white-label platforms (taxi and ride-hailing, food delivery, rental booking, e-commerce marketplaces, creator and short-video, freelance, real estate, service marketplaces, e-learning and more), plus custom mobile, web and AI app development, with branding, launch marketing and the OyeCare support plan",
@@ -24,19 +25,26 @@ begin
             "north_star_metric": "revenue_booked_usd",
             "brand_voice": "Confident, direct, founder to founder: name the cost of waiting, back every claim with a proof point, plain English, no jargon",
             "competitors": "Other clone-script and white-label app vendors, freelance developers, and custom app agencies with 6 to 12 month timelines",
-            "red_lines": "Never promise a launch date or price that is not in a signed proposal\nAlways say the 60/90-day guarantee and the live-in-a-week offer have terms and conditions\nNever imply OyeLabs is affiliated with Uber, Airbnb or any brand its clone apps are inspired by\nNever quote a custom price without founder approval\nNever email people who have not opted in or contacted us",
+            "red_lines": "Never promise a launch date or price that is not in a signed proposal\nAlways say the 60/90-day guarantee and the live-in-a-week offer have terms and conditions\nNever imply OyeLabs is affiliated with Uber, Airbnb or any brand its clone apps are inspired by\nNever quote a custom price without founder approval\nNever email people who have not opted in or contacted us\nKeep total marketing spend within the $50 starting budget; anything that costs money needs founder approval",
             "postal_address": "Oyelabs, SCF 10-11, Sector 4, Mansa Devi Complex, Panchkula, Haryana 134109, India",
+            "website": "https://oyelabs.com",
+            "marketing_budget_usd": 50,
             "regulated": false
           }'::jsonb)
   returning id into biz_id;
 
-  insert into objectives (business_id, text, target_metric, target_value, deadline)
-  values (biz_id, 'Grow qualified leads from about 12 to 20 per week in 30 days', 'qualified_leads_per_week', 20, now() + interval '30 days');
+  -- The founder's target is 20% more leads every week; each goal covers one week
+  -- (this week: 42 -> 50 leads, 28 -> 34 from search). Set next week's on the Overview.
+  insert into objectives (business_id, text, target_metric, target_value, deadline) values
+    (biz_id, 'Grow leads 20% this week: from 42 to 50 per week', 'leads_per_week', 50, now() + interval '7 days'),
+    (biz_id, 'Grow leads from search 20% this week: from 28 to 34 per week', 'organic_leads_per_week', 34, now() + interval '7 days');
 
   -- SAMPLE: 14 days of history per funnel metric, ending near plausible values.
   for d in reverse 13..0 loop
     insert into kpi_snapshots (business_id, metric, value, ts) values
       (biz_id, 'revenue_booked_usd', round((18500 - d * 230 + (random() * 1600 - 800))::numeric, 0), now() - (d || ' days')::interval),
+      (biz_id, 'organic_clicks_per_week', round((3600 - d * 25 + (random() * 300 - 150))::numeric, 0), now() - (d || ' days')::interval),
+      (biz_id, 'organic_leads_per_week', round((28 - d * 0.3 + (random() * 4 - 2))::numeric, 0), now() - (d || ' days')::interval),
       (biz_id, 'leads_per_week', round((42 - d * 0.4 + (random() * 6 - 3))::numeric, 0), now() - (d || ' days')::interval),
       (biz_id, 'qualified_leads_per_week', round((12 - d * 0.1 + (random() * 3 - 1.5))::numeric, 0), now() - (d || ' days')::interval),
       (biz_id, 'discovery_calls_per_week', round((7 - d * 0.05 + (random() * 2 - 1))::numeric, 0), now() - (d || ' days')::interval),
@@ -44,7 +52,8 @@ begin
   end loop;
 
   insert into policies (business_id, rule, scope, action, limits) values
-    (biz_id, 'spend over $50 needs approval', 'tool:*', 'require_approval', '{"max_amount_usd": 50}'),
+    -- $50 is the whole starting budget, so every paid action waits for the founder.
+    (biz_id, 'any spend needs approval (budget: $50 to start)', 'tool:*', 'require_approval', '{"max_amount_usd": 0}'),
     (biz_id, 'no outbound email to more than 20 people per day', 'tool:email', 'require_approval', '{"max_recipients_per_day": 20}'),
     (biz_id, 'never delete data', 'tool:*.delete', 'deny', '{}'),
     -- Publish gate (docs/departments/marketing.md §7): anything public waits for
@@ -110,7 +119,22 @@ begin
      'YesBoss: a Fiverr-style freelance marketplace. The Excursionist: concierge travel mobile and web apps (US). POPTUP: UK event and commercial space booking platform. '
      'Philregis: a legal learning platform in the Philippines delivered in 2 weeks on the Udemy-style e-learning solution, with Xendit payments. Kwiki: multi-app food delivery (Mexico). '
      'My Trolly: revamp of a fast grocery app in Lebanon. Kitchener-Waterloo Oktoberfest: the official festival website (featured on CBC and Global News). Green Cricket Lifestyle: sustainable products site with subscriptions. '
-     'Testimonial: PopTup rated OyeLabs "a solid ten out of ten". Use a client name in public content only if it appears on oyelabs.com.');
+     'Testimonial: PopTup rated OyeLabs "a solid ten out of ten". Use a client name in public content only if it appears on oyelabs.com.'),
+    (biz_id, 'SEO playbook: turning search into leads', 'playbook',
+     'Search is where most OyeLabs leads come from. Goal: 20 percent more leads every week. Budget: 50 US dollars to start, so no paid ads; grow organically and ask the founder before spending anything. '
+     'What to write: buying searches first, where the reader is choosing a vendor: "[app] clone script", "white label [category] app", "cost to build an app like [app]", "[app] clone app development". Explainers like "business model of [app]" only when they link to the matching clone page. '
+     'Product pages to send readers to (only these, they exist): '
+     'https://oyelabs.com/uber-clone/ (taxi), https://oyelabs.com/indriver-clone/ (taxi, bid your fare), https://oyelabs.com/ola-clone/, https://oyelabs.com/gojek-clone/ (super app), '
+     'https://oyelabs.com/ubereats-clone-app/ and https://oyelabs.com/doordash-clone/ (food delivery), https://oyelabs.com/airbnb-clone/ and https://oyelabs.com/turo-clone/ (rental booking), '
+     'https://oyelabs.com/amazon-clone/ and https://oyelabs.com/alibaba-clone-script/ (e-commerce marketplace), https://oyelabs.com/whatnot-clone/ (live shopping), '
+     'https://oyelabs.com/onlyfans-clone/ and https://oyelabs.com/tiktok-clone/ (creators, short video), https://oyelabs.com/fiverr-clone/ and https://oyelabs.com/upwork-clone/ (freelance), '
+     'https://oyelabs.com/zillow-clone-script/ and https://oyelabs.com/bayut-clone/ (real estate), https://oyelabs.com/taskrabbit-clone/ and https://oyelabs.com/urbanclap-clone/ (home services), '
+     'https://oyelabs.com/udemy-clone/, https://oyelabs.com/duolingo-clone/ and https://oyelabs.com/lms-clone/ (e-learning), https://oyelabs.com/tinder-clone/ (dating), '
+     'https://oyelabs.com/facebook-clone/ and https://oyelabs.com/twitter-clone/ (social). Contact and discovery call: https://oyelabs.com/contact/ . '
+     'Every article: the keyword in the title, first paragraph and one H2; a short FAQ; 2 to 4 links to the pages above; ends with a call to action to the product page and a free 30-minute discovery call. '
+     'Refresh before writing new: the site has about 850 posts, so each week refresh pages already close to page one (new title and meta description, missing sections, internal links, a call to action) and write at most 2 new articles. '
+     'Known site issues (Rank Math, 26 Nov 2026): Google Search Console is not connected; 257 broken links and 193 redirects; 164 posts with no internal links; old fr, pt and de URLs and deleted posts return 404 and need redirects. '
+     'Measure weekly: organic clicks and organic leads (Data page), and which articles brought enquiries.');
 
   -- SAMPLE pipeline (docs/departments/sales.md §11): fictional buyers, clearly marked,
   -- one deal per open stage. Values reflect OyeLabs pricing: scripts from $950, custom builds higher.

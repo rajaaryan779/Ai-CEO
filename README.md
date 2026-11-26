@@ -15,7 +15,7 @@ the current KPIs and past lessons, and plans 1–5 concrete tasks across two
 departments (Marketing and Sales), both
 defined in one registry file, `lib/agents/registry.ts`. Each task runs
 automatically: the department agent picks a tool call, the policy engine
-allows/denies/pauses it for approval, the tool executes (Marketing's drafting tools write real content; publishing runs as a dry run until connectors are set up), the
+allows/denies/pauses it for approval, the tool executes (Marketing's SEO tools write real articles and refresh plans with Claude; the other drafts are templates; publishing runs as a dry run until connectors are set up), the
 world model nudges the KPI the task predicted it would move, and the result
 is scored against that prediction to (sometimes) distill a lesson. Everything
 is logged to an append-only event log and streamed to the dashboard live.
@@ -69,10 +69,11 @@ supabase/migrations/   Schema (businesses, objectives, tasks, events, policies,
 
 - **Real**: the CEO's planning, every department agent's tool-choice
   reasoning, the policy engine, the approvals flow, the realtime dashboard,
-  the cost tracking/daily cap, and Marketing's drafting tools (they
-  actually write the content via Claude).
-- **Mocked or dry run**: publishing and sending (LinkedIn and newsletters run
-  as a dry run until connectors are configured), and discounts don't touch a real CRM — see `lib/tools/*.ts`. KPI movement is a
+  the cost tracking/daily cap, and Marketing's SEO tools (`draft_seo_article` and `plan_seo_refresh`
+  write with Claude; social, newsletter, press and community drafts are
+  templates).
+- **Mocked or dry run**: publishing and sending (LinkedIn, newsletters and
+  WordPress run as a dry run until their keys are set), and discounts don't touch a real CRM — see `lib/tools/*.ts`. KPI movement is a
   simulator (`lib/world/simulate.ts`) that nudges each metric by a noisy
   fraction of the CEO's own prediction, not a real measurement.
 
@@ -144,3 +145,12 @@ supabase/migrations/   Schema (businesses, objectives, tasks, events, policies,
   command (stdio, development only). OAuth logins live in `mcp_oauth`, which
   only the server can read, so it needs `SUPABASE_SERVICE_ROLE_KEY` in
   `.env.local`. Every tool needs approval per use until you mark it Allowed.
+- **SEO** (Marketing) — search is OyeLabs' main lead source. `draft_seo_article`
+  writes a buying-intent article for a keyword with an SEO title, meta
+  description and slug; code strips unsafe HTML and always ends it with a call
+  to action to the product page and a discovery call. `plan_seo_refresh` reads
+  a page on the company website and writes a refresh plan. `publish_article`
+  sends an approved article to WordPress (`WORDPRESS_URL`, `WORDPRESS_USER`,
+  `WORDPRESS_APP_PASSWORD`; an Application Password from the user's profile) as
+  a draft, or live with `WORDPRESS_POST_STATUS=publish`; at most 2 a day. Track
+  organic clicks and organic leads on the Data page.
