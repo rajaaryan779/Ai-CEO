@@ -82,6 +82,20 @@ export function withCallToAction(html: string, opts: { site: string; productUrl?
   );
 }
 
+// A readable text version of an article for the approval card: headings on
+// their own lines, list items as bullets, links as "text (url)".
+export function htmlToText(html: string) {
+  return html
+    .replace(/<a href="([^"]+)">([\s\S]*?)<\/a>/g, "$2 ($1)")
+    .replace(/<h[23]>/g, "\n\n## ")
+    .replace(/<li>/g, "\n• ")
+    .replace(/<br>|<\/p>|<\/h[23]>|<\/[uo]l>/g, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export const wordCount = (html: string) => html.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length;
 
 // The page a refresh plan reads must be a public https page, not this server's network.

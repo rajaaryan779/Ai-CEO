@@ -49,6 +49,7 @@ import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { SiteHeader } from "@/components/site-header";
 import { KPIS } from "@/lib/kpis/metrics";
+import { htmlToText } from "@/lib/marketing/seo";
 import { parseProfile, runwayMonths } from "@/lib/company/profile";
 import { Sparkline } from "@/components/sparkline";
 import { AnimatePresence } from "@/components/motion";
@@ -248,7 +249,7 @@ export default async function Home() {
     return typeof id === "string" ? [id] : [];
   });
   const { data: drafts } = contentIds.length
-    ? await supabase.from("content_items").select("id, title, body, channel").in("id", contentIds)
+    ? await supabase.from("content_items").select("id, kind, title, body, channel, seo").in("id", contentIds)
     : { data: [] };
   const team = await teamFor(business.id);
   // Regulated businesses: a public draft needs an expert reviewer to sign off.
@@ -398,7 +399,13 @@ export default async function Home() {
                           Draft{a.draft.channel ? ` for ${a.draft.channel}` : ""}, exactly as it would go out
                         </p>
                         <p className="font-medium">{a.draft.title}</p>
-                        <p className="whitespace-pre-wrap">{a.draft.body}</p>
+                        {a.draft.kind === "article" && a.draft.seo && (
+                          <p className="text-xs text-muted-foreground">
+                            Google shows: <span className="text-foreground">{a.draft.seo.seo_title}</span> · {a.draft.seo.meta_description}{" "}
+                            · /{a.draft.seo.slug}
+                          </p>
+                        )}
+                        <p className="whitespace-pre-wrap">{a.draft.kind === "article" ? htmlToText(a.draft.body) : a.draft.body}</p>
                       </div>
                     )}
                     {a.reasoning && (
