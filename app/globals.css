@@ -1,26 +1,522 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-primary-soft: var(--primary-soft);
+  --color-shell: var(--shell);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* Ember (founder's pick, 24 Nov 2026): a SaaS console in red and black.
+   Dark is the default; the sun/moon button switches to the light version
+   (components/theme-toggle.tsx). Crimson red for actions and selection,
+   amber for "needs you". Department colours (lib/agents/colors.ts) stay as
+   small dots and bars only. */
+:root {
+  --shell: #fafafa;
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #dc2626;
+  --primary-foreground: #ffffff;
+  --primary-soft: #fef2f2;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #27272a;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --accent: #fef2f2;
+  --accent-foreground: #991b1b;
+  --attention: #b45309;
+  --attention-soft: #fffbeb;
+  --success: #15803d;
+  --warning: #b45309;
+  --destructive: #dc2626;
+  --border: #e4e4e7;
+  --input: #d4d4d8;
+  --ring: #ef4444;
+  --chart-1: #dc2626;
+  --chart-2: #ea580c;
+  --chart-3: #e11d48;
+  --chart-4: #71717a;
+  --chart-5: #d97706;
+  --radius: 0.625rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #27272a;
+  --sidebar-primary: #dc2626;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #fef2f2;
+  --sidebar-accent-foreground: #991b1b;
+  --sidebar-border: #e4e4e7;
+  --sidebar-ring: #ef4444;
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -14px rgb(0 0 0 / 0.14);
+  --glow: rgb(220 38 38 / 0.07);
+  --scrollbar: #d4d4d8;
+  --selection: rgb(220 38 38 / 0.18);
+  --selection-foreground: #18181b;
+  color-scheme: light;
+}
+
+.dark {
+  --shell: #09090b;
+  --background: #09090b;
+  --foreground: #f4f4f5;
+  --card: #111113;
+  --card-foreground: #f4f4f5;
+  --popover: #151518;
+  --popover-foreground: #f4f4f5;
+  --primary: #dc2626;
+  --primary-foreground: #ffffff;
+  --primary-soft: #2a1113;
+  --secondary: #18181b;
+  --secondary-foreground: #e4e4e7;
+  --muted: #18181b;
+  --muted-foreground: #a1a1aa;
+  --accent: #1f1315;
+  --accent-foreground: #fca5a5;
+  --attention: #f59e0b;
+  --attention-soft: #2a1f0b;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --destructive: #f87171;
+  --border: #232327;
+  --input: #2c2c31;
+  --ring: #ef4444;
+  --chart-1: #ef4444;
+  --chart-2: #f97316;
+  --chart-3: #fb7185;
+  --chart-4: #e4e4e7;
+  --chart-5: #f59e0b;
+  --radius: 0.625rem;
+  --sidebar: #0c0c0e;
+  --sidebar-foreground: #e4e4e7;
+  --sidebar-primary: #dc2626;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1f1315;
+  --sidebar-accent-foreground: #fecaca;
+  --sidebar-border: #1c1c20;
+  --sidebar-ring: #ef4444;
+  --card-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -16px rgb(0 0 0 / 0.8);
+  --glow: rgb(220 38 38 / 0.14);
+  --scrollbar: #3f3f46;
+  --selection: rgb(220 38 38 / 0.4);
+  --selection-foreground: #ffffff;
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "ss01", "cv11";
+    /* A faint red glow behind the top of every page. */
+    background-image: radial-gradient(1100px 420px at 60% -180px, var(--glow), transparent 70%);
+    background-repeat: no-repeat;
+  }
+  html {
+    @apply font-sans;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  ::selection {
+    background: var(--selection);
+    color: var(--selection-foreground);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  table,
+  time,
+  [data-slot="card"] .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar);
+    border-radius: 999px;
+    border: 2px solid var(--shell);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Cards: one step lighter than the shell, a hairline border and a deep soft shadow. */
+@layer components {
+  [data-slot="card"] {
+    box-shadow: 0 0 0 1px var(--border), var(--card-shadow);
+    --tw-ring-shadow: 0 0 #0000;
+  }
+}
+
+/* Motion (all of it switches off for prefers-reduced-motion).
+   - Page content rises in, one section after another ([data-page] on each page's content column).
+   - Lists stagger: children with style="--i: n" start n x 40ms later ([data-stagger]).
+   - Report and tool panels (<details>) slide open instead of snapping.
+   - The department bar on Overview grows in from the left. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes spin-in {
+  from {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.6);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+  [data-page] > * {
+    animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+    animation-delay: var(--boot, 0s);
+  }
+  [data-page] > :nth-child(2) { animation-delay: calc(var(--boot, 0s) + 60ms); }
+  [data-page] > :nth-child(3) { animation-delay: calc(var(--boot, 0s) + 120ms); }
+  [data-page] > :nth-child(4) { animation-delay: calc(var(--boot, 0s) + 180ms); }
+  [data-page] > :nth-child(5) { animation-delay: calc(var(--boot, 0s) + 240ms); }
+  [data-page] > :nth-child(n + 6) { animation-delay: calc(var(--boot, 0s) + 300ms); }
+
+  [data-stagger] > * {
+    animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+    animation-delay: calc(var(--boot, 0s) + var(--i, 0) * 40ms + 120ms);
+  }
+
+  details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    transition:
+      block-size 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+      content-visibility 0.3s allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+
+  [data-grow] {
+    transform-origin: left;
+    animation: grow-x 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+    animation-delay: calc(var(--boot, 0s) + 0.2s);
+  }
+
+  .theme-icon {
+    animation: spin-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.35s;
+  }
+}
+
+/* Creative layer (Ember): a fading dot grid behind every page, a red spotlight
+   that follows the pointer across cards (components/spotlight.tsx), a light
+   sweep on red buttons, a travelling glow around "needs you" cards, a spinning
+   ring on working agents, and the Overview org map. */
+@property --angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes spin-angle {
+  to {
+    --angle: 360deg;
+  }
+}
+@keyframes sweep {
+  to {
+    transform: translateX(260%) skewX(-20deg);
+  }
+}
+
+:root {
+  --dot: rgb(24 24 27 / 0.09);
+  --spot: rgb(220 38 38 / 0.07);
+}
+.dark {
+  --dot: rgb(255 255 255 / 0.06);
+  --spot: rgb(239 68 68 / 0.11);
+}
+
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 85% 55% at 55% 0%, #000 30%, transparent 75%);
+}
+
+h1 {
+  background: linear-gradient(180deg, var(--foreground) 40%, color-mix(in oklab, var(--foreground) 55%, transparent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-slot="card"] {
+  position: relative;
+  isolation: isolate;
+}
+[data-slot="card"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(420px circle at var(--mx, -999px) var(--my, -999px), var(--spot), transparent 45%);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+[data-slot="card"]:hover::before {
+  opacity: 1;
+}
+
+[data-slot="button"][data-variant="default"] {
+  position: relative;
+  overflow: hidden;
+}
+[data-slot="button"][data-variant="default"]::after {
+  content: "";
+  position: absolute;
+  inset: -2px auto -2px 0;
+  width: 40%;
+  transform: translateX(-160%) skewX(-20deg);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
+  pointer-events: none;
+}
+
+.glow-ring::after,
+.agent-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from var(--angle), transparent 0 55%, var(--attention) 72%, var(--primary) 86%, transparent 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+.glow-ring::after {
+  padding: 1.5px;
+}
+.agent-ring {
+  position: relative;
+}
+.agent-ring::after {
+  inset: -3px;
+  padding: 2px;
+  border-radius: 0.85rem;
+  background: conic-gradient(from var(--angle), transparent 0 40%, var(--primary) 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="button"][data-variant="default"]:hover::after {
+    animation: sweep 0.7s ease-out;
+  }
+  .glow-ring::after {
+    animation: spin-angle 4s linear infinite;
+  }
+  .agent-ring::after {
+    animation: spin-angle 1.6s linear infinite;
+  }
+}
+
+/* Display type: Unbounded, for page titles and the wordmark only. */
+h1,
+.font-display {
+  font-family: var(--font-unbounded), var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+/* Org map (components/org-map.tsx): the Overview hero. Lines carry state;
+   busy agents are full colour, idle ones step back. */
+@keyframes draw-line {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes current {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+@keyframes node-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(var(--half) * -1)) scale(0.4);
+  }
+}
+
+.org-edge {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+.org-edge[data-state="queued"] {
+  stroke: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+.org-edge[data-state="running"] {
+  stroke: var(--primary);
+  stroke-width: 2;
+}
+.org-edge[data-state="awaiting"] {
+  stroke: var(--attention);
+  stroke-width: 2;
+}
+.org-legend {
+  stroke-width: 2.5;
+}
+.org-flow {
+  display: none;
+  fill: none;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+.org-flow[data-state="running"] {
+  stroke: color-mix(in oklab, var(--primary) 60%, white);
+}
+.org-flow[data-state="awaiting"] {
+  stroke: color-mix(in oklab, var(--attention) 60%, white);
+}
+
+.org-node {
+  transform: translate(-50%, calc(var(--half) * -1));
+}
+.org-dot {
+  box-shadow: 0 0 0 5px var(--background);
+}
+.org-node[data-state="idle"] .org-dot {
+  opacity: 0.55;
+}
+.org-node[data-state="idle"]:hover .org-dot {
+  opacity: 1;
+}
+.org-node[data-state="queued"] .org-dot {
+  box-shadow:
+    0 0 0 5px var(--background),
+    0 0 0 7px color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+.org-node[data-state="awaiting"] .org-dot {
+  box-shadow:
+    0 0 0 5px var(--background),
+    0 0 0 7px var(--attention),
+    0 0 24px 4px color-mix(in oklab, var(--attention) 45%, transparent);
+}
+.org-node[data-state="running"] .org-dot {
+  box-shadow:
+    0 0 0 5px var(--background),
+    0 0 28px 6px color-mix(in oklab, var(--primary) 45%, transparent);
+}
+.org-node[data-state="awaiting"] .org-sub {
+  color: var(--attention);
+  font-weight: 500;
+}
+.org-node[data-state="running"] .org-sub {
+  color: var(--primary);
+  font-weight: 500;
+}
+.org-you {
+  border: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .org-map > svg .org-edge {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: draw-line 0.9s cubic-bezier(0.3, 0.7, 0.2, 1) forwards;
+    animation-delay: calc(var(--boot, 0s) + var(--d, 0s));
+  }
+  .org-map > svg .org-flow {
+    display: inline;
+    stroke-dasharray: 2 30;
+    animation: current 1.4s linear infinite;
+    animation-delay: calc(var(--boot, 0s) + var(--d, 0s) + 0.9s);
+  }
+  .org-map > svg .org-flow[data-dir="in"] {
+    animation-direction: reverse;
+  }
+  .org-node {
+    animation: node-pop 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.25) backwards;
+    animation-delay: calc(var(--boot, 0s) + var(--d, 0s));
+  }
+}
+.org-dot.agent-ring::after {
+  inset: -7px;
+  border-radius: 9999px;
 }

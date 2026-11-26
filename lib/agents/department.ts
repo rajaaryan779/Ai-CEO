@@ -1,0 +1,439 @@
+import type { ZodType } from "zod";
+import { getSupabase } from "@/lib/supabase/server";
+import { checkPolicy } from "@/lib/policy/check";
+import { companyBrief, parseProfile } from "@/lib/company/profile";
+import { generateJson, type UsageCallback } from "@/lib/agents/claude-cli";
+import { evaluateTask } from "@/lib/agents/evaluator";
+import { spendBlockedReason } from "@/lib/policy/budget";
+import { knowledgeText, searchKnowledge, voiceDocs } from "@/lib/knowledge/search";
+import { notify } from "@/lib/notify";
+import { supervisorOf, teamFor } from "@/lib/team";
+import { actionSchema } from "@/lib/agents/schemas";
+import { DEPARTMENT_IDS, departmentDef, type ToolFn } from "@/lib/agents/registry";
+import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
+import { signOffContext } from "@/lib/policy/expert-review";
+import { signOffProblem } from "@/lib/policy/sign-off";
+import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
+import { parseMcpToolName } from "@/lib/mcp/names";
+
+type DeptAction = { tool: string; params: Record<string, unknown>; reasoning: string };
+
+
+type DeptConfig = {
+  role: string;
+  toolNames: readonly string[];
+  paramsHelp: string;
+  schema: ZodType<DeptAction>;
+  tools: Record<string, ToolFn>;
+  customerFacing: boolean;
+};
+
+const ACTION_SHAPE = '{"tool": string, "params": object, "reasoning": string}';
+
+async function lessonsTextFor(agent: string) {
+  const { data: lessons } = await getSupabase()
+    .from("lessons")
+    .select("text, confidence")
+    .eq("agent", agent)
+    // model-written ("distilled") lessons before templated ones, then by confidence
+    .order("source", { ascending: true })
+    .order("confidence", { ascending: false })
+    .limit(3);
+  if (!lessons?.length) return "none yet";
+  return lessons.map((l) => `- ${l.text} (confidence ${l.confidence})`).join("\n");
+}
+
+// One agent per department (STEVE_PLAN.md 5.2), built from lib/agents/registry.ts.
+// Each differs only by its role, the tools it may call (and their param shapes)
+// and its tool implementations. Everything else is the shared flow below.
+export const DEPARTMENTS: Record<string, DeptConfig> = Object.fromEntries(
+  DEPARTMENT_IDS.map((id) => {
+    const def = departmentDef(id);
+    const toolNames = Object.keys(def.tools) as [string, ...string[]];
+    return [
+      id,
+      {
+        role: def.role,
+        toolNames,
+        paramsHelp: toolNames.map((t) => `${t} needs ${def.tools[t].params}.`).join(" "),
+        schema: actionSchema(toolNames),
+        tools: Object.fromEntries(toolNames.map((t) => [t, def.tools[t].run])),
+        customerFacing: def.customerFacing ?? false,
+      },
+    ];
+  }),
+);
+
+// The department plus, for this run only, the tools of the business's connected
+// MCP servers assigned to it (lib/mcp). Blocked tools stay out of the agent's
+// list but stay in `mcp`, so the policy still denies one a stale plan names.
+export async function deptWithMcp(agent: string, businessId: string) {
+  const base = DEPARTMENTS[agent];
+  if (!base) throw new Error(`no department agent for '${agent}'`);
+  const mcp = await mcpToolsFor(businessId, agent);
+  const usable = [...mcp.values()].filter((t) => t.permission !== "blocked");
+  if (!usable.length) return { dept: base, mcp };
+  const toolNames = [...base.toolNames, ...usable.map((t) => t.name)] as [string, ...string[]];
+  const dept: DeptConfig = {
+    ...base,
+    toolNames,
+    paramsHelp: [base.paramsHelp, ...usable.map((t) => `${t.name} (${t.description || "connected tool"}) needs ${t.params}.`)].join(" "),
+    schema: actionSchema(toolNames),
+    tools: {
+      ...base.tools,
+      ...Object.fromEntries(
+        usable.map((t): [string, ToolFn] => [t.name, (params, ctx) => runMcpTool(t, params, ctx!, agent)]),
+      ),
+    },
+  };
+  return { dept, mcp };
+}
+
+function chooseAction(
+  dept: DeptConfig,
+  taskDescription: string,
+  lessonsText: string,
+  companyText: string,
+  knowledge: string,
+  onUsage: UsageCallback,
+) {
+  return generateJson(
+    dept.schema,
+    `${dept.role} You may only call one of these tools: ${dept.toolNames.join(", ")}. ${dept.paramsHelp}\n\n` +
+      `The company you work for:\n${companyText}\n\n` +
+      "Fit the action to this company's product, customers and brand voice, and never cross its red lines.\n\n" +
+      `Relevant company documents (follow them when they apply):\n${knowledge}\n\n` +
+      `Lessons from past tasks:\n${lessonsText}\n\nJSON shape: ${ACTION_SHAPE}`,
+    `Task: ${taskDescription}`,
+    onUsage,
+  );
+}
+
+// Flow B (STEVE_PLAN.md 2.3): task -> tool choice -> policy check -> tool -> event -> task result.
+export async function runDeptTask(taskId: string) {
+  const supabase = getSupabase();
+
+  const { data: task, error: taskError } = await supabase
+    .from("tasks")
+    .select("*, objectives!inner(business_id)")
+    .eq("id", taskId)
+    .single();
+  if (taskError || !task) throw new Error("task not found");
+  if (task.status !== "queued") throw new Error(`task is ${task.status}, not queued`);
+  // A person's task waits for them to mark it done; no agent runs it.
+  if (task.agent === "human") return { status: "queued" as const, note: "waiting on a team member" };
+
+  const dept = DEPARTMENTS[task.agent as string];
+  if (!dept) throw new Error(`no department agent for '${task.agent}'`);
+
+  const businessId = (task.objectives as { business_id: string }).business_id;
+
+  // Kill switch + cost cap (STEVE_PLAN.md 2.8/7): checked before flipping the
+  // task to "running" so it stays "queued" and simply resumes once the
+  // business is unpaused or the next day's budget opens up.
+  const { data: business } = await supabase
+    .from("businesses")
+    .select("name, type, goal, status, profile")
+    .eq("id", businessId)
+    .single();
+  if (business?.status === "paused") {
+    return { status: "queued" as const, note: "business is paused" };
+  }
+  const blocked = await spendBlockedReason(businessId, task.agent);
+  if (blocked) {
+    await supabase.from("events").insert({
+      business_id: businessId,
+      task_id: taskId,
+      agent: task.agent,
+      type: "budget_blocked",
+      payload: { reason: blocked },
+    });
+    return { status: "queued" as const, note: blocked };
+  }
+
+  await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
+
+  try {
+    const lessonsText = await lessonsTextFor(task.agent);
+    const profile = parseProfile(business?.profile);
+    const companyText = business
+      ? companyBrief(business, profile.ok ? profile.profile : {})
+      : "No company profile available.";
+    const found = await searchKnowledge(businessId, task.description);
+    const brand = dept.customerFacing ? await voiceDocs(businessId) : [];
+    const hits = [...brand, ...found.filter((h) => !brand.some((b) => b.id === h.id))];
+    if (hits.length) {
+      await supabase.from("events").insert({
+        business_id: businessId,
+        task_id: taskId,
+        agent: task.agent,
+        type: "knowledge_used",
+        payload: { documents: hits.map((h) => h.title) },
+      });
+    }
+    const knowledge = knowledgeText(hits);
+    const { dept: runDept, mcp } = await deptWithMcp(task.agent, businessId);
+    const action = await chooseAction(runDept, task.description, lessonsText, companyText, knowledge, async (costUsd, usage) => {
+      await supabase.from("events").insert({
+        business_id: businessId,
+        task_id: taskId,
+        agent: task.agent,
+        type: "llm_call",
+        payload: { cost_usd: costUsd, ...usage, purpose: "choose_action" },
+      });
+    });
+    return await actOnChoice(task, businessId, runDept, mcp, action);
+  } catch (err) {
+    const result = { ok: false, reason: (err as Error).message };
+    await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    await supabase.from("events").insert({
+      business_id: businessId,
+      task_id: taskId,
+      agent: task.agent,
+      type: "agent_error",
+      payload: result,
+    });
+    throw err;
+  }
+}
+
+type RunningTask = { id: string; agent: string; description: string; predicted_effect: unknown };
+
+// Everything after the model's choice: record it, check policy (with the MCP
+// permission for a connected tool), then hold, deny or run it.
+export async function actOnChoice(
+  task: RunningTask,
+  businessId: string,
+  dept: DeptConfig,
+  mcp: Map<string, AgentMcpTool>,
+  action: DeptAction,
+) {
+  const supabase = getSupabase();
+  const taskId = task.id;
+  const mcpTool = mcp.get(action.tool);
+  // Only this run's tools (built-in plus assigned MCP ones), even when called directly.
+  // A blocked MCP tool is not offered but is still known, so the policy denies it below.
+  const run = dept.tools[action.tool];
+  if (!run && !mcpTool) throw new Error(`unknown tool '${action.tool}'`);
+  const isPublic = PUBLIC_TOOLS.has(action.tool) || mcpTool?.publishes === true;
+
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "tool_chosen",
+    payload: action,
+  });
+
+  const policy = await checkPolicy(
+    businessId,
+    task.agent,
+    action.tool,
+    action.params,
+    taskId,
+    mcpTool && { permission: mcpTool.permission, publishes: mcpTool.publishes },
+  );
+
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "policy_decision",
+    payload: policy,
+  });
+
+  if (policy.decision === "deny") {
+    const result = { ok: false, reason: policy.reason };
+    await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    return { status: "failed" as const, result };
+  }
+
+  if (policy.decision === "require_approval") {
+    await supabase.from("tasks").update({ status: "needs_approval" }).eq("id", taskId);
+    const supervisor = supervisorOf(await teamFor(businessId), task.agent);
+    // A regulated business's public draft goes to its expert reviewers to sign off.
+    const review = isPublic ? await signOffContext(businessId) : null;
+    const experts = review?.regulated ? review.experts.map((e) => e.name) : [];
+    await notify({
+      type: "approval_needed",
+      title: `Approval needed: ${task.agent} wants to ${action.tool}`,
+      detail:
+        `${task.description}\nHeld by rule: ${policy.reason}. Approve or reject on the Overview page.` +
+        (review?.regulated
+          ? experts.length
+            ? "\nThis is public content in a regulated field: an expert reviewer must sign off."
+            : "\nThis is public content in a regulated field and no one is marked expert reviewer on the Team page yet."
+          : ""),
+      to: experts.length ? experts : supervisor?.name,
+    });
+    return { status: "needs_approval" as const };
+  }
+
+  if (!run) throw new Error(`unknown tool '${action.tool}'`);
+  const toolResult = await run(action.params, { businessId, taskId });
+
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "tool_result",
+    payload: toolResult,
+  });
+
+  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
+
+  await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
+  return { status: "done" as const, result: toolResult };
+}
+
+// Before an approval runs a regulated business's public tool, the chosen expert
+// reviewer's sign-off is stored on the draft (content_items.reviewed_by), where
+// the publish tool checks it. Returns why the approval can't go ahead, or null.
+export async function recordSignOff(taskId: string, reviewerId: string | null) {
+  const supabase = getSupabase();
+  const { data: task } = await supabase
+    .from("tasks")
+    .select("agent, status, objectives!inner(business_id)")
+    .eq("id", taskId)
+    .maybeSingle();
+  // Missing or already decided tasks fail in resolveApproval, as they always have.
+  if (!task || task.status !== "needs_approval") return null;
+  const businessId = (task.objectives as unknown as { business_id: string }).business_id;
+
+  const { data: chosenEvent } = await supabase
+    .from("events")
+    .select("payload")
+    .eq("task_id", taskId)
+    .eq("type", "tool_chosen")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const action = chosenEvent?.payload as DeptAction | undefined;
+  const contentId = action?.params?.content_id;
+  if (!action || !PUBLIC_TOOLS.has(action.tool) || typeof contentId !== "string") return null;
+
+  const { regulated, experts } = await signOffContext(businessId);
+  if (!regulated) return null;
+  const problem = signOffProblem(regulated, reviewerId, experts.map((e) => e.id));
+  if (problem) return problem;
+
+  const { error } = await supabase
+    .from("content_items")
+    .update({ reviewed_by: reviewerId })
+    .eq("id", contentId)
+    .eq("business_id", businessId);
+  if (error) return `could not save the sign-off: ${error.message}`;
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "publish_gate",
+    payload: {
+      tool: action.tool,
+      content_id: contentId,
+      decision: "signed_off",
+      reviewed_by: reviewerId,
+      reviewer: experts.find((e) => e.id === reviewerId)?.name,
+    },
+  });
+  return null;
+}
+
+// Resumes a paused task after a human decision (STEVE_PLAN.md Flow B step 3).
+// Re-runs the already-chosen tool call recorded in `tool_chosen` rather than
+// asking the agent to choose again, so an approval can't silently drift.
+export async function resolveApproval(taskId: string, approved: boolean) {
+  const supabase = getSupabase();
+
+  const { data: task, error: taskError } = await supabase
+    .from("tasks")
+    .select("*, objectives!inner(business_id)")
+    .eq("id", taskId)
+    .single();
+  if (taskError || !task) throw new Error("task not found");
+  if (task.status !== "needs_approval") throw new Error(`task is ${task.status}, not needs_approval`);
+
+  const businessId = (task.objectives as { business_id: string }).business_id;
+
+  const { data: chosenEvent } = await supabase
+    .from("events")
+    .select("payload")
+    .eq("task_id", taskId)
+    .eq("type", "tool_chosen")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const action = chosenEvent?.payload as DeptAction | undefined;
+
+  // The founder's decision on a held draft is the content review.
+  const contentId = action?.params?.content_id;
+  if (typeof contentId === "string" && !parseMcpToolName(action!.tool)) {
+    await supabase
+      .from("content_items")
+      .update({ status: approved ? "approved" : "rejected" })
+      .eq("id", contentId)
+      .eq("business_id", businessId);
+  }
+
+  if (!approved) {
+    const result = { ok: false, reason: "rejected by human" };
+    await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    await supabase.from("events").insert({
+      business_id: businessId,
+      task_id: taskId,
+      agent: task.agent,
+      type: "approval_rejected",
+      payload: result,
+    });
+    return { status: "failed" as const, result };
+  }
+
+  if (!action) throw new Error("no recorded tool choice to approve");
+  const { dept, mcp } = await deptWithMcp(task.agent, businessId);
+
+  const fail = async (type: string, payload: Record<string, unknown>, reason: string) => {
+    const result = { ok: false, reason };
+    await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    await supabase.from("events").insert({ business_id: businessId, task_id: taskId, agent: task.agent, type, payload });
+    return { status: "failed" as const, result };
+  };
+
+  // An MCP tool blocked or disconnected since it was held does not run.
+  if (parseMcpToolName(action.tool)) {
+    const now = mcp.get(action.tool);
+    if (!now || now.permission === "blocked") {
+      const reason = now ? "MCP tool is blocked" : "MCP tool is no longer connected";
+      return fail("policy_decision", { decision: "deny", reason }, reason);
+    }
+  }
+  const run = dept.tools[action.tool];
+  if (!run) return fail("agent_error", { reason: `unknown tool '${action.tool}'` }, `unknown tool '${action.tool}'`);
+
+  let toolResult: Awaited<ReturnType<ToolFn>>;
+  try {
+    toolResult = await run(action.params, { businessId, taskId });
+  } catch (err) {
+    const reason = (err as Error).message;
+    return fail("agent_error", { ok: false, reason }, reason);
+  }
+
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "approval_approved",
+    payload: { tool: action.tool },
+  });
+  await supabase.from("events").insert({
+    business_id: businessId,
+    task_id: taskId,
+    agent: task.agent,
+    type: "tool_result",
+    payload: toolResult,
+  });
+
+  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
+
+  await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
+  return { status: "done" as const, result: toolResult };
+}
