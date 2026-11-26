@@ -5,11 +5,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import { storedProvider } from "@/lib/mcp/oauth";
 
 export type McpServer = {
   id: string;
   name: string;
   transport: "http" | "stdio";
+  auth?: "none" | "oauth";
   url: string | null;
   command: string | null;
   args: string[];
@@ -67,19 +70,31 @@ async function withClient<T>(s: McpServer, fn: (c: Client, opts: { signal: Abort
     } else {
       if (!s.url) throw new Error("no url set");
       const url = new URL(s.url);
+      // Signed-in servers: the saved login, refreshed by the SDK when it expires.
+      const authProvider = s.auth === "oauth" ? await storedProvider(s.id) : undefined;
+      // Never signed in: say so, instead of the SDK falling into a machine-to-machine flow.
+      if (authProvider && !authProvider.tokens()) throw new UnauthorizedError();
       try {
-        await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }), opts);
+        await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers }, authProvider }), opts);
       } catch (first) {
+        if (first instanceof UnauthorizedError) throw first;
         // Older servers only speak HTTP+SSE.
         await client.close().catch(() => {});
         client = new Client(INFO);
-        await client.connect(new SSEClientTransport(url, { requestInit: { headers } }), opts).catch(() => {
+        await client.connect(new SSEClientTransport(url, { requestInit: { headers }, authProvider }), opts).catch(() => {
           throw first;
         });
       }
     }
     return await fn(client, opts);
   } catch (err) {
+    if (err instanceof UnauthorizedError) {
+      throw new Error(
+        s.auth === "oauth"
+          ? "not signed in, or the login expired: press Sign in on the Connections page"
+          : "the server wants a login: set its token, or re-add it with OAuth sign-in",
+      );
+    }
     throw scrub(err, secrets);
   } finally {
     await client.close().catch(() => {});

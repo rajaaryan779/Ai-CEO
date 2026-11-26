@@ -4,10 +4,12 @@ import { DEPARTMENT_IDS, departmentDef } from "@/lib/agents/registry";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SiteHeader } from "@/components/site-header";
 import { AddMcpServerForm, McpServerItem, type McpServerView } from "@/components/mcp-connections";
+import { signedInServers } from "@/lib/mcp/oauth";
 
 export const dynamic = "force-dynamic";
 
-export default async function ConnectionsPage() {
+export default async function ConnectionsPage({ searchParams }: PageProps<"/connections">) {
+  const { signed_in, oauth_error } = await searchParams;
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")
@@ -17,16 +19,19 @@ export default async function ConnectionsPage() {
     .maybeSingle();
   if (!business) return <p className="p-10 text-center text-muted-foreground">No business seeded yet.</p>;
 
-  // Never select secrets: there are none stored, only env var names.
+  // Never select secrets: mcp_servers holds only env var names; OAuth tokens sit in
+  // mcp_oauth, and this page only learns whether a login exists.
   const { data } = await supabase
     .from("mcp_servers")
     .select(
-      "id, name, departments, transport, url, command, args, token_env, headers, env_vars, publishes, status, last_error, tested_at, mcp_tools(id, name, description, permission)",
+      "id, name, departments, transport, auth, url, command, args, token_env, headers, env_vars, publishes, status, last_error, tested_at, mcp_tools(id, name, description, permission)",
     )
     .eq("business_id", business.id)
     .order("created_at", { ascending: true });
+  const signedIn = await signedInServers((data ?? []).filter((s) => s.auth === "oauth").map((s) => s.id));
   const servers: McpServerView[] = (data ?? []).map(({ mcp_tools, tested_at, ...s }) => ({
     ...s,
+    signedIn: signedIn.has(s.id),
     tested: tested_at
       ? new Date(tested_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
       : null,
@@ -47,6 +52,17 @@ export default async function ConnectionsPage() {
             your approval each time an agent wants to use it, until you mark that tool Allowed.
           </p>
         </header>
+
+        {typeof signed_in === "string" && (
+          <p role="status" className="rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm text-success">
+            Signed in to {signed_in}. Press Test on it to list its tools.
+          </p>
+        )}
+        {typeof oauth_error === "string" && (
+          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            Sign-in failed: {oauth_error}
+          </p>
+        )}
 
         <Card>
           <CardHeader>

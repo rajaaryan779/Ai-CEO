@@ -136,3 +136,11 @@ supabase/migrations/   Schema (businesses, objectives, tasks, events, policies,
   `INGEST_TOKEN` set in `.env.local` (any long random string) and an
   `Authorization: Bearer <token>` header. Every data point records its
   source, so real numbers stay distinct from simulated ones.
+- **Connections** (`/connections`) — plug in any MCP server and give its tools
+  to Marketing, Sales or both. Three ways to connect: a web address with no
+  login or an API key (the key's env var name only, value in `.env.local`);
+  a web address with **OAuth sign-in** (press Sign in, log in on the app's own
+  page; works for hosted servers such as Notion, HubSpot or Linear); or a local
+  command (stdio, development only). OAuth logins live in `mcp_oauth`, which
+  only the server can read, so it needs `SUPABASE_SERVICE_ROLE_KEY` in
+  `.env.local`. Every tool needs approval per use until you mark it Allowed.

@@ -14,6 +14,8 @@ export type McpServerView = {
   name: string;
   departments: string[];
   transport: "http" | "stdio";
+  auth: "none" | "oauth";
+  signedIn: boolean;
   url: string | null;
   command: string | null;
   args: string[];
@@ -93,7 +95,7 @@ const parseHeaders = (text: string) =>
   );
 const splitList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
-const EMPTY = { name: "", transport: "http", url: "", command: "", args: "", token_env: "", headers: "", env_vars: "" };
+const EMPTY = { name: "", transport: "http", auth: "none", url: "", command: "", args: "", token_env: "", headers: "", env_vars: "" };
 
 export function AddMcpServerForm({ departments }: { departments: Option[] }) {
   const router = useRouter();
@@ -105,6 +107,7 @@ export function AddMcpServerForm({ departments }: { departments: Option[] }) {
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setF((prev) => ({ ...prev, [k]: e.target.value }));
   const http = f.transport === "http";
+  const oauth = http && f.auth === "oauth";
   const tokenName = f.token_env || `MCP_${(f.name || "wordpress").toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_TOKEN`;
 
   async function onSubmit(e: React.FormEvent) {
@@ -118,13 +121,13 @@ export function AddMcpServerForm({ departments }: { departments: Option[] }) {
         departments: depts,
         publishes,
         ...(http
-          ? { url: f.url, token_env: f.token_env, headers: parseHeaders(f.headers) }
+          ? { auth: f.auth, url: f.url, token_env: oauth ? "" : f.token_env, headers: parseHeaders(f.headers) }
           : { command: f.command, args: splitList(f.args), env_vars: splitList(f.env_vars) }),
       });
       setF(EMPTY);
       setDepts(["*"]);
       setPublishes(false);
-      setStatus({ kind: "ok", text: "Added. Press Test below to list its tools." });
+      setStatus({ kind: "ok", text: oauth ? "Added. Press Sign in below, then Test." : "Added. Press Test below to list its tools." });
       router.refresh();
     } catch (err) {
       setStatus({ kind: "error", text: (err as Error).message });
@@ -148,10 +151,23 @@ export function AddMcpServerForm({ departments }: { departments: Option[] }) {
       </div>
       {http ? (
         <>
-          <Field id="m-url" label="Server URL" hint="https, or http://localhost while developing.">
-            <Input id="m-url" type="url" value={f.url} onChange={set("url")} placeholder="https://example.com/mcp" required />
-          </Field>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field id="m-url" label="Server URL" hint="https, or http://localhost while developing.">
+              <Input id="m-url" type="url" value={f.url} onChange={set("url")} placeholder="https://example.com/mcp" required />
+            </Field>
+            <Field
+              id="m-auth"
+              label="How it signs in"
+              hint={oauth ? "After adding it, press Sign in and log in on the app's own page. Works for servers like Notion, HubSpot or Linear." : undefined}
+            >
+              <select id="m-auth" className={`h-8 ${fieldClass} py-0`} value={f.auth} onChange={set("auth")}>
+                <option value="none">API key, or no login</option>
+                <option value="oauth">OAuth sign-in (log in on the app&apos;s page)</option>
+              </select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {!oauth && (
             <Field
               id="m-token"
               label="Token variable name (optional)"
@@ -164,6 +180,7 @@ export function AddMcpServerForm({ departments }: { departments: Option[] }) {
             >
               <Input id="m-token" value={f.token_env} onChange={set("token_env")} placeholder={tokenName} className="font-mono" />
             </Field>
+            )}
             <Field id="m-headers" label="Extra headers (optional)" hint="One per line: header name = variable name, e.g. X-Api-Key=MCP_HUBSPOT_KEY">
               <textarea id="m-headers" className={`min-h-16 font-mono ${fieldClass}`} value={f.headers} onChange={set("headers")} />
             </Field>
@@ -251,12 +268,18 @@ export function McpServerItem({ server, departments }: { server: McpServerView; 
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [depts, setDepts] = useState(server.departments);
 
-  async function act(action: "test" | "remove" | "update", extra: Record<string, unknown> = {}) {
+  async function act(action: "test" | "remove" | "update" | "signin", extra: Record<string, unknown> = {}) {
     if (action === "remove" && !window.confirm(`Remove ${server.name}? Agents stop seeing its tools and its permissions are deleted.`)) return;
     setBusy(action);
     setMessage(null);
     try {
       const res = await send(`/api/mcp/servers/${server.id}`, { action, ...extra });
+      if (action === "signin" && res.redirect) {
+        // Off to the provider's login page; it sends the founder back to /connections.
+        window.location.assign(res.redirect);
+        return;
+      }
+      if (action === "signin") setMessage({ kind: "ok", text: "Still signed in." });
       if (action === "test") setMessage({ kind: "ok", text: `Connected. Found ${res.tools} tool${res.tools === 1 ? "" : "s"}.` });
       router.refresh();
     } catch (err) {
@@ -268,6 +291,7 @@ export function McpServerItem({ server, departments }: { server: McpServerView; 
   }
 
   const where = server.transport === "http" ? server.url : [server.command, ...server.args].join(" ");
+  const oauth = server.auth === "oauth";
   const secrets = [server.token_env && `Bearer ${server.token_env}`, ...Object.entries(server.headers).map(([h, v]) => `${h}: ${v}`), ...server.env_vars]
     .filter(Boolean)
     .join(", ");
@@ -280,6 +304,7 @@ export function McpServerItem({ server, departments }: { server: McpServerView; 
             <span className="font-medium">{server.name}</span>
             <Badge variant={STATUS[server.status].variant}>{STATUS[server.status].label}</Badge>
             <Badge variant="outline">{server.transport === "http" ? "HTTP" : "Local command"}</Badge>
+            {oauth && <Badge variant={server.signedIn ? "secondary" : "outline"}>{server.signedIn ? "Signed in" : "Not signed in"}</Badge>}
             {server.publishes && <Badge variant="secondary">Can publish</Badge>}
           </span>
           <code className="truncate font-mono text-xs text-muted-foreground">{where}</code>
@@ -290,7 +315,12 @@ export function McpServerItem({ server, departments }: { server: McpServerView; 
           {server.status === "error" && server.last_error && <p className="text-xs text-destructive">{server.last_error}</p>}
         </div>
         <div className="flex shrink-0 gap-2">
-          <Button size="sm" onClick={() => act("test")} disabled={busy !== null}>
+          {oauth && (
+            <Button size="sm" variant={server.signedIn ? "outline" : "default"} onClick={() => act("signin")} disabled={busy !== null}>
+              {busy === "signin" ? "Opening…" : server.signedIn ? "Sign in again" : "Sign in"}
+            </Button>
+          )}
+          <Button size="sm" variant={oauth && !server.signedIn ? "outline" : "default"} onClick={() => act("test")} disabled={busy !== null}>
             {busy === "test" ? "Testing…" : "Test"}
           </Button>
           <Button size="sm" variant="outline" onClick={() => act("remove")} disabled={busy !== null}>

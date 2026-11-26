@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { listTools } from "@/lib/mcp/client";
+import { startSignIn } from "@/lib/mcp/oauth";
 import { Departments } from "@/lib/mcp/servers";
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("test") }),
   z.object({ action: z.literal("remove") }),
+  z.object({ action: z.literal("signin") }),
   z.object({ action: z.literal("update"), departments: Departments.optional(), publishes: z.boolean().optional() }),
 ]);
 
@@ -18,7 +20,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: 'action must be "test", "remove" or "update"' }, { status: 400 });
+    return NextResponse.json({ error: 'action must be "test", "remove", "signin" or "update"' }, { status: 400 });
   }
   const supabase = getSupabase();
   const { data: server } = await supabase.from("mcp_servers").select("*").eq("id", id).maybeSingle();
@@ -29,6 +31,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { error } = await supabase.from("mcp_servers").delete().eq("id", id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ removed: true });
+  }
+
+  // {action: "signin"} returns the provider's login page to open, or signedIn
+  // when the saved login still works. The provider sends the founder back to
+  // /api/mcp/oauth/callback on this same address.
+  if (body.action === "signin") {
+    if (server.auth !== "oauth" || !server.url) {
+      return NextResponse.json({ error: "this server doesn't use OAuth sign-in" }, { status: 400 });
+    }
+    try {
+      const redirect = await startSignIn(server, new URL("/api/mcp/oauth/callback", request.url).toString());
+      return NextResponse.json(redirect ? { redirect } : { signedIn: true });
+    } catch (err) {
+      return NextResponse.json({ error: `sign-in could not start: ${(err as Error).message.slice(0, 300)}` }, { status: 502 });
+    }
   }
 
   if (body.action === "update") {
