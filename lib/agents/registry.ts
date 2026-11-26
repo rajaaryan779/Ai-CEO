@@ -63,7 +63,7 @@ export const REGISTRY = {
     tools: {
       score_lead: {
         params:
-          "{contact, team_size?, industry?, intent?, active_users_first_week?} where contact is the email, name or company, and intent is demo_request, pricing_form or team_trial",
+          "{contact, product_type?, budget_usd?, launch_within_days?, intent?} where contact is the email, name or company, product_type is what they want built (e.g. Uber clone, food delivery app, custom SaaS), and intent is discovery_call, quote_request or demo_view",
         run: salesTools.score_lead,
       },
       add_contact: {

@@ -103,7 +103,8 @@ export function ManualKpiForm({ metrics }: { metrics: { metric: string; label: s
   );
 }
 
-const TEMPLATE = "metric,value,date\nmrr,10500,2026-11-20\nsignups_per_day,14,2026-11-20\nnps,41,2026-11-20\n";
+const TEMPLATE =
+  "metric,value,date\nleads_per_week,42,2026-11-20\nqualified_leads_per_week,14,2026-11-20\nrevenue_booked_usd,18500,2026-11-20\n";
 
 export function CsvKpiUpload() {
   const router = useRouter();

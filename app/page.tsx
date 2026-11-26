@@ -62,7 +62,7 @@ import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
 
 // For these, a rise is bad news.
-const LOWER_IS_BETTER = new Set(["churn_rate", "open_support_tickets"]);
+const LOWER_IS_BETTER = new Set<string>([]);
 // Each KPI keeps its own Prism colour; good or bad is carried by the delta line below it.
 const KPI_COLOR = ["#ef4444", "#f97316", "#fb7185", "#a1a1aa", "#f59e0b"];
 

@@ -1,22 +1,27 @@
 // Lead qualification in code (docs/departments/sales.md §3-4): a fit + intent
 // score with the reasons behind it, and the consent rule no lead skips.
-// The rule comes from the seeded messaging house (teams of 5 to 50 at agencies
-// and software companies), the pricing sheet (50 or more users: talk to sales)
-// and the Sales playbook (trial teams with 5 or more active users in their first week).
+// The rule comes from OyeLabs' seeded Sales playbook: founders who want an app
+// that matches a ready-made solution, with at least the $950 entry budget and a
+// launch inside 90 days, who asked for a discovery call or a quote.
 // ponytail: rule is a constant; read it from the playbook's JSON once the founder edits it there.
 
 export type LeadSignals = {
-  team_size?: number | null;
   role?: string | null;
-  industry?: string | null;
-  intent?: string | null; // demo_request | pricing_form | team_trial
-  active_users_first_week?: number | null;
+  product_type?: string | null; // what they want to build, in their words
+  budget_usd?: number | null;
+  launch_within_days?: number | null;
+  intent?: string | null; // discovery_call | quote_request | demo_view
 };
 export type LeadScore = { score: number; reasons: string[] };
 
-export const INTENTS = { demo_request: 25, pricing_form: 20, team_trial: 10 } as const;
-const ICP_INDUSTRY = /agenc|software|saas|startup|product|tech|studio|consult/i;
-const DECISION_ROLE = /\b(founder|owner|ceo|cto|coo|chief|head|director|vp|vice president|lead|leader|manager|partner|principal)\b/i;
+export const INTENTS = { discovery_call: 25, quote_request: 20, demo_view: 10 } as const;
+// Categories with a ready-made OyeLabs solution: the fastest and cheapest to sell.
+const READY_SOLUTION =
+  /rental|airbnb|turo|booking|taxi|ride|uber|indriver|food|delivery|grocery|doordash|ecommerce|e-commerce|marketplace|amazon|alibaba|creator|onlyfans|patreon|tiktok|short.?video|live.?shopping|whatnot|freelanc|fiverr|upwork|real.?estate|zillow|property|home.?service|taskrabbit|urbanclap|on.?demand|e-?learning|course|udemy|duolingo|dating|tinder|social/i;
+// "Lead" and "manager" stay in: the site sells to founders *and* product leaders.
+const DECISION_ROLE =
+  /\b(founder|co-?founder|owner|ceo|cto|coo|chief|head|director|vp|vice president|lead|leader|manager|partner|principal|entrepreneur)\b/i;
+const ENTRY_PRICE_USD = 950;
 
 export function scoreLead(s: LeadSignals): LeadScore {
   const reasons: string[] = [];
@@ -27,15 +32,15 @@ export function scoreLead(s: LeadSignals): LeadScore {
   };
 
   // Fit, up to 60.
-  const size = Number(s.team_size);
-  if (!s.team_size || !Number.isFinite(size)) add(0, "team size unknown");
-  else if (size >= 5 && size <= 50) add(30, `team of ${size} is in the ideal range (5 to 50)`);
-  else if (size > 50) add(25, `team of ${size}: 50 or more users is the talk-to-sales tier`);
-  else if (size >= 3) add(10, `team of ${size} is small (the free plan covers 3)`);
-  else add(0, `team of ${size} fits the free plan`);
+  if (s.product_type && READY_SOLUTION.test(s.product_type)) add(25, `"${s.product_type}" matches a ready-made OyeLabs solution`);
+  else if (s.product_type) add(15, `"${s.product_type}" would be a custom build`);
+  else add(0, "what they want to build is unknown");
 
-  if (s.industry && ICP_INDUSTRY.test(s.industry)) add(15, `${s.industry} is a target industry (agencies and software teams)`);
-  else add(0, s.industry ? `${s.industry} is outside the target industries` : "industry unknown");
+  const budget = Number(s.budget_usd);
+  if (s.budget_usd == null || !Number.isFinite(budget)) add(0, "budget unknown");
+  else if (budget >= 5000) add(20, `budget of $${budget.toLocaleString()} covers a customised build`);
+  else if (budget >= ENTRY_PRICE_USD) add(15, `budget of $${budget.toLocaleString()} covers a ready-made script (from $${ENTRY_PRICE_USD})`);
+  else add(0, `budget of $${budget.toLocaleString()} is below the $${ENTRY_PRICE_USD} entry price`);
 
   if (s.role && DECISION_ROLE.test(s.role)) add(15, `${s.role} can decide or strongly influence the purchase`);
   else add(0, s.role ? `${s.role} is unlikely to decide the purchase` : "role unknown");
@@ -45,9 +50,9 @@ export function scoreLead(s: LeadSignals): LeadScore {
   if (intent && intent in INTENTS) add(INTENTS[intent], `intent: ${intent.replace("_", " ")}`);
   else add(0, "no intent signal yet");
 
-  const active = Number(s.active_users_first_week);
-  if (Number.isFinite(active) && active >= 5) add(15, `${active} active users in the first trial week (playbook: 5 or more)`);
-  else if (s.active_users_first_week != null) add(0, `${active} active users in the first trial week (playbook wants 5 or more)`);
+  const days = Number(s.launch_within_days);
+  if (s.launch_within_days != null && Number.isFinite(days) && days <= 90) add(15, `wants to launch within ${days} days (our 60/90-day promise)`);
+  else if (s.launch_within_days != null) add(0, `wants to launch in ${days} days, no urgency yet`);
 
   return { score: Math.min(100, score), reasons };
 }

@@ -37,12 +37,12 @@ const valueAt = (rows: { value: number; ts: string }[], msAgo: number) => {
 async function financeFacts(business: Business): Promise<Facts> {
   const supabase = getSupabase();
   const profile = profileOf(business);
-  const [{ data: mrrRows }, { data: llmCalls }, { data: toolResults }, spentToday, budgets] = await Promise.all([
+  const [{ data: revenueRows }, { data: llmCalls }, { data: toolResults }, spentToday, budgets] = await Promise.all([
     supabase
       .from("kpi_snapshots")
       .select("value, ts, source")
       .eq("business_id", business.id)
-      .eq("metric", "mrr")
+      .eq("metric", "revenue_booked_usd")
       .gte("ts", ago(31 * DAY))
       .order("ts", { ascending: false }),
     supabase
@@ -62,8 +62,8 @@ async function financeFacts(business: Business): Promise<Facts> {
   ]);
   const dailyCap = budgets.find((b) => b.agent === ALL_AGENTS)?.daily_usd ?? DAILY_COST_CAP_USD;
 
-  const mrr = mrrRows ?? [];
-  const latestMrr = mrr[0] ? Number(mrr[0].value) : null;
+  const revenue = revenueRows ?? [];
+  const latestRevenue = revenue[0] ? Number(revenue[0].value) : null;
   // Sum exact costs first and round once at the end: rounding each step drifts by cents.
   const exactByAgent: Record<string, number> = {};
   for (const e of llmCalls ?? []) {
@@ -81,13 +81,13 @@ async function financeFacts(business: Business): Promise<Facts> {
     cash_usd: profile.cash_usd ?? null,
     monthly_burn_usd: profile.monthly_burn_usd ?? null,
     runway_months: runway === null ? null : round(runway, 1),
-    mrr: {
-      latest: latestMrr,
-      data_source: mrr[0]?.source ?? null,
-      seven_days_ago: valueAt(mrr, 7 * DAY),
-      thirty_days_ago: valueAt(mrr, 30 * DAY),
+    revenue_booked_30_days: {
+      latest: latestRevenue,
+      data_source: revenue[0]?.source ?? null,
+      seven_days_ago: valueAt(revenue, 7 * DAY),
+      thirty_days_ago: valueAt(revenue, 30 * DAY),
       covers_pct_of_monthly_burn:
-        latestMrr !== null && profile.monthly_burn_usd ? round((latestMrr / profile.monthly_burn_usd) * 100, 1) : null,
+        latestRevenue !== null && profile.monthly_burn_usd ? round((latestRevenue / profile.monthly_burn_usd) * 100, 1) : null,
     },
     model_spend_usd: {
       today: round(spentToday),

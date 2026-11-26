@@ -24,7 +24,7 @@ Pages: Overview (brief, approvals inbox, task board, live feed, decision log), C
 
 ## Capabilities and Constraints
 
-Next.js 16 App Router, React 19, Tailwind v4, shadcn/base-ui components, lucide icons. TypeScript only. Demo business is Loopline; the UI must stay business-agnostic.
+Next.js 16 App Router, React 19, Tailwind v4, shadcn/base-ui components, lucide icons. TypeScript only. The business is OyeLabs (seeded from oyelabs.com); the UI must stay business-agnostic.
 
 ## Brand Commitments
 
@@ -32,7 +32,7 @@ Product name: **Ai-CEO** (renamed from Steveboard, 24 Nov 2026). The founder fir
 
 ## Evidence on Hand
 
-Seeded demo data only (Loopline). No customer logos, testimonials or real metrics; do not invent them.
+OyeLabs' public facts (oyelabs.com, read 26 Nov 2026) are seeded as real. KPI history and the five pipeline leads are samples, marked as such; do not present them as real metrics, and do not invent other numbers.
 
 ## Product Principles
 

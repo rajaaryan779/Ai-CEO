@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
+import { KPIS } from "@/lib/kpis/metrics";
 
 export function NewObjectiveForm() {
   const router = useRouter();
   const [text, setText] = useState("");
-  const [targetMetric, setTargetMetric] = useState("mrr");
+  const [targetMetric, setTargetMetric] = useState("qualified_leads_per_week");
   const [targetValue, setTargetValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +32,7 @@ export function NewObjectiveForm() {
       });
       if (!res.ok) throw new Error((await res.json()).error ?? "failed to create objective");
       setText("");
-      setTargetMetric("mrr");
+      setTargetMetric("qualified_leads_per_week");
       setTargetValue("");
       router.refresh();
     } catch (err) {
@@ -55,14 +56,20 @@ export function NewObjectiveForm() {
               required
             />
           </div>
-          <div className="flex w-full flex-col gap-1.5 sm:w-40">
+          <div className="flex w-full flex-col gap-1.5 sm:w-52">
             <Label htmlFor="metric">Target metric</Label>
-            <Input
+            <select
               id="metric"
+              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
               value={targetMetric}
               onChange={(e) => setTargetMetric(e.target.value)}
-              required
-            />
+            >
+              {KPIS.map((k) => (
+                <option key={k.metric} value={k.metric}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="flex w-full flex-col gap-1.5 sm:w-32">
             <Label htmlFor="value">Target value</Label>

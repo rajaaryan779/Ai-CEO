@@ -13,8 +13,8 @@ import { emailLive } from "@/lib/connectors/email";
 export const dynamic = "force-dynamic";
 
 const EXAMPLE = `[
-  { "metric": "mrr", "value": 10500, "date": "2026-11-24" },
-  { "metric": "open_support_tickets", "value": 18 }
+  { "metric": "revenue_booked_usd", "value": 18500, "date": "2026-11-24" },
+  { "metric": "qualified_leads_per_week", "value": 14 }
 ]`;
 
 export default async function DataPage() {

@@ -44,10 +44,12 @@ npm run dev
 ```
 
 Open http://localhost:3000 (or whatever port it picks if 3000 is busy).
+The local Supabase runs on ports 553xx; copy `.env.example` to `.env.local` and
+fill the anon key from `npx supabase status`.
 
 `npx supabase db reset` is also how you get back to a clean demo state at any
 point — it wipes all tasks/events/lessons and reseeds the one business
-("Loopline") with 14 days of KPI history.
+(OyeLabs, from oyelabs.com) with 14 days of sample KPI history and five sample leads.
 
 ## Project layout
 

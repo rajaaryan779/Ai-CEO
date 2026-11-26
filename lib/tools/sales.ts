@@ -31,11 +31,11 @@ export async function score_lead(params: Record<string, unknown>, ctx?: ToolCtx)
   const { businessId } = need(ctx);
   const contact = await findContact(businessId, String(params.contact ?? params.lead_name ?? ""));
   const { score, reasons } = scoreLead({
-    team_size: num(params.team_size),
     role: (params.role as string) ?? contact.role,
-    industry: params.industry as string,
+    product_type: params.product_type as string,
+    budget_usd: num(params.budget_usd),
+    launch_within_days: num(params.launch_within_days),
     intent: params.intent as string,
-    active_users_first_week: num(params.active_users_first_week),
   });
   const { error } = await getSupabase().from("contacts").update({ fit_score: score }).eq("id", contact.id);
   if (error) throw new Error(`could not save the score: ${error.message}`);
