@@ -1,4 +1,5 @@
 import { marketingTools } from "@/lib/tools/marketing";
+import { intelligenceTools } from "@/lib/tools/intelligence";
 import { salesTools } from "@/lib/tools/sales";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
@@ -67,6 +68,30 @@ export const REGISTRY = {
         params: "{content_id}, the id of an approved draft saved by draft_seo_article",
         run: marketingTools.publish_article,
         public: true,
+      },
+      ingest_product_surface: {
+        params: "{url?, summary, title?} to index product facts into hybrid knowledge chunks",
+        run: intelligenceTools.ingest_product_surface,
+      },
+      monitor_competitors: {
+        params: "{name, domain, url?, summary?} to track competitor changes via content hash",
+        run: intelligenceTools.monitor_competitors,
+      },
+      mine_market_reviews: {
+        params: "{competitor_name, themes[]} to log buyer switch-signals from reviews",
+        run: intelligenceTools.mine_market_reviews,
+      },
+      synthesize_market_gaps: {
+        params: "{gaps: [{job_statement, segment, importance, satisfaction, search_keyword?}]} ranked by ODI score",
+        run: intelligenceTools.synthesize_market_gaps,
+      },
+      propose_messaging_house: {
+        params: "{title, body, claims?: [{claim_text, metric_value?, source_ref}]}",
+        run: intelligenceTools.propose_messaging_house,
+      },
+      define_kpi_tree: {
+        params: "{nodes: [{name, metric, driver_type, target_value?}]}",
+        run: intelligenceTools.define_kpi_tree,
       },
     },
   },

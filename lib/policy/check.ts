@@ -2,6 +2,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { evaluateRules, type PolicyDecision, type Rule } from "@/lib/policy/rules";
 import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { textOfArgs, type McpPermission } from "@/lib/mcp/names";
+import { validateClaims, type ClaimRecord } from "@/lib/marketing/claims";
 
 export type { PolicyDecision };
 
@@ -39,7 +40,7 @@ export async function checkPolicy(
   const text = item ? `${item.title}\n${item.body}` : mcp ? textOfArgs(params) : undefined;
 
   // A public tool whose words can't be read can't be checked, so it never goes out.
-  const decision: PolicyDecision =
+  let decision: PolicyDecision =
     isPublic && !item && !mcp
       ? { decision: "deny", reason: "no saved draft to check before publishing" }
       : evaluateRules((policies ?? []) as Rule[], {
@@ -50,6 +51,23 @@ export async function checkPolicy(
           text,
           mcp: mcp && { permission: mcp.permission },
         });
+
+  // Enforce Claims Library substantiation when the business has registered claims.
+  if (isPublic && text && decision.decision !== "deny") {
+    const { data: claims } = await supabase
+      .from("claims_library")
+      .select("id, claim_text, metric_value, status, expires_at")
+      .eq("business_id", businessId);
+    if (claims && claims.length > 0) {
+      const check = validateClaims(text, claims as ClaimRecord[]);
+      if (!check.ok) {
+        const parts: string[] = [];
+        if (check.ungrounded.length) parts.push(`ungrounded claims: ${check.ungrounded.join(", ")}`);
+        if (check.expired.length) parts.push(`expired claims: ${check.expired.join(", ")}`);
+        decision = { decision: "deny", reason: `publish gate blocked (${parts.join("; ")})` };
+      }
+    }
+  }
   if (!isPublic) return decision;
 
   const gate = {

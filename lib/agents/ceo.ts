@@ -4,7 +4,7 @@ import { generateJson } from "@/lib/agents/claude-cli";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { DEPARTMENT_IDS, departmentDef } from "@/lib/agents/registry";
-import { knowledgeText, searchKnowledge } from "@/lib/knowledge/search";
+import { intelligenceBrief, knowledgeText, searchKnowledge } from "@/lib/knowledge/search";
 import { findMember, teamBrief, teamFor } from "@/lib/team";
 import { announceHumanTask } from "@/lib/agents/human";
 import { campaignBrief } from "@/lib/campaigns/math";
@@ -73,7 +73,10 @@ export async function planForObjective(objectiveId: string) {
   const { data: campaign } = objective.campaign_id
     ? await supabase.from("campaigns").select("*").eq("id", objective.campaign_id).maybeSingle()
     : { data: null };
-  const hits = await searchKnowledge(business.id, objective.text);
+  const [hits, intelText] = await Promise.all([
+    searchKnowledge(business.id, objective.text),
+    intelligenceBrief(business.id),
+  ]);
   if (hits.length) {
     await supabase.from("events").insert({
       business_id: business.id,
@@ -103,6 +106,7 @@ export async function planForObjective(objectiveId: string) {
       `Current KPIs: ${JSON.stringify(Object.fromEntries(latestByMetric))}`,
       `Lessons so far: ${lessons?.length ? JSON.stringify(lessons) : "none yet"}`,
       `Relevant company documents (follow them when they apply):\n${knowledgeText(hits)}`,
+      ...(intelText ? [intelText] : []),
       `Team (people who can take human tasks):\n${teamBrief(team)}`,
     ].join("\n"),
     async (costUsd, usage) => {
