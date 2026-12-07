@@ -2,7 +2,8 @@ import Link from "next/link";
 import { ShieldCheck, Wallet, ScrollText } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/server";
 import { parseProfile } from "@/lib/company/profile";
-import { ALL_AGENTS, DAILY_COST_CAP_USD, budgetsFor } from "@/lib/policy/budget";
+import { ALL_AGENTS, DAILY_COST_CAP_USD, budgetPoliciesFor, budgetsFor, spendCentsInWindow } from "@/lib/policy/budget";
+import { CreditCapsPanel, type CreditPolicyRow } from "@/components/credit-caps-panel";
 import { BUDGET_AGENTS, SCOPE_GROUPS, scopeLabel } from "@/lib/policy/scopes";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,7 @@ export default async function RulesPage() {
 
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
-  const [{ data: rules }, budgets, { data: calls }] = await Promise.all([
+  const [{ data: rules }, budgets, { data: calls }, creditPolicies] = await Promise.all([
     supabase
       .from("policies")
       .select("id, rule, scope, action, limits, created_at")
@@ -36,7 +37,15 @@ export default async function RulesPage() {
       .select("agent, payload")
       .eq("type", "llm_call")
       .gte("created_at", startOfToday.toISOString()),
+    budgetPoliciesFor(business.id),
   ]);
+
+  const creditRows: CreditPolicyRow[] = await Promise.all(
+    creditPolicies.map(async (p) => ({
+      ...p,
+      observed_cents: await spendCentsInWindow(business.id, p.window_kind, p.scope_type, p.scope_id),
+    })),
+  );
 
   const spentToday = (agent: string) =>
     (calls ?? [])
@@ -145,6 +154,18 @@ export default async function RulesPage() {
                 spentToday: spentToday(a.id),
               }))}
             />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Wallet className="size-4 text-primary" aria-hidden />
+              Credit &amp; Spend Caps (ACEO, Departments &amp; Bots)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <CreditCapsPanel policies={creditRows} />
           </CardContent>
         </Card>
 

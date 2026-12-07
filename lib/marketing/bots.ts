@@ -1,0 +1,147 @@
+export type BotModelTier = "haiku" | "sonnet" | "opus";
+export type BotWorkStatus = "working" | "awaiting" | "queued" | "idle" | "paused";
+export type BotDeskAnimation = "researching" | "typing" | "designing" | "scheduling" | "publishing" | "analyzing";
+
+export type MarketingBotDef = {
+  id: string;
+  name: string;
+  title: string;
+  roleSummary: string;
+  color: string;
+  animation: BotDeskAnimation;
+  deskZone: string;
+  defaultModelTier: BotModelTier;
+  defaultDailyBudgetUsd: number;
+  defaultTools: string[];
+  defaultHandoffTargets: string[];
+  inputs: string;
+  outputs: string;
+};
+
+export const DEFAULT_CHANNEL_CAPS: Record<string, number> = {
+  linkedin: 2,
+  x: 2,
+  instagram: 2,
+  blog: 1,
+  newsletter: 1,
+};
+
+export const MARKETING_BOTS: MarketingBotDef[] = [
+  {
+    id: "intel",
+    name: "Intelligence Bot",
+    title: "Market & Product Analyst",
+    roleSummary: "Tracks product surface, competitor diffs, buyer reviews, ODI market gaps & Claims Library.",
+    color: "#e11d48",
+    animation: "researching",
+    deskZone: "Intelligence Desk",
+    defaultModelTier: "sonnet",
+    defaultDailyBudgetUsd: 1.5,
+    defaultTools: ["ingest_product_surface", "monitor_competitors", "mine_market_reviews", "synthesize_market_gaps", "propose_messaging_house", "define_kpi_tree"],
+    defaultHandoffTargets: ["seo", "creative"],
+    inputs: "Company profile, competitor URLs, buyer reviews",
+    outputs: "ODI-ranked market gaps, Messaging House, Claims Library",
+  },
+  {
+    id: "seo",
+    name: "SEO / GEO / AEO Bot",
+    title: "Search & AI Visibility Specialist",
+    roleSummary: "Targets buying-intent keywords, writes GEO/AEO answer capsules, JSON-LD & refresh briefs.",
+    color: "#f97316",
+    animation: "typing",
+    deskZone: "SEO / GEO Lab",
+    defaultModelTier: "sonnet",
+    defaultDailyBudgetUsd: 2.0,
+    defaultTools: ["draft_seo_article", "plan_seo_refresh"],
+    defaultHandoffTargets: ["creative", "publisher"],
+    inputs: "ODI market gaps, GSC decay alerts, AI citation checks",
+    outputs: "GEO/AEO-scored article drafts, JSON-LD, refresh briefs",
+  },
+  {
+    id: "creative",
+    name: "Content & Creative Bot",
+    title: "Copywriter & Visual Designer",
+    roleSummary: "Produces grounded blogs, newsletters, PDF carousels, stat/quote cards & OG visuals.",
+    color: "#ec4899",
+    animation: "designing",
+    deskZone: "Creative Studio",
+    defaultModelTier: "sonnet",
+    defaultDailyBudgetUsd: 1.5,
+    defaultTools: ["draft_social_post", "draft_newsletter", "draft_press_release", "draft_community_reply"],
+    defaultHandoffTargets: ["scheduler"],
+    inputs: "Messaging House, Claims Library, SEO briefs",
+    outputs: "Grounded copy + Satori/PDF-lib/AI visuals with C2PA tags",
+  },
+  {
+    id: "scheduler",
+    name: "Planner & Scheduler Bot",
+    title: "Campaign Calendar Coordinator",
+    roleSummary: "Sequences Tier 1-3 deliverables, enforces channel frequency caps & builds GA4 UTM links.",
+    color: "#8b5cf6",
+    animation: "scheduling",
+    deskZone: "Planner Hub",
+    defaultModelTier: "haiku",
+    defaultDailyBudgetUsd: 0.75,
+    defaultTools: [],
+    defaultHandoffTargets: ["publisher"],
+    inputs: "Approved drafts, parent published URLs, channel caps (2/day)",
+    outputs: "Sequenced calendar slots + GA4-aligned UTM links",
+  },
+  {
+    id: "publisher",
+    name: "Social & CMS Publisher",
+    title: "Multi-Channel Distribution Bot",
+    roleSummary: "Publishes gated drafts to WordPress, Blogspot, Webhooks, LinkedIn, X, IG & Resend.",
+    color: "#14b8a6",
+    animation: "publishing",
+    deskZone: "Publish Terminal",
+    defaultModelTier: "haiku",
+    defaultDailyBudgetUsd: 0.75,
+    defaultTools: ["publish_article", "publish_social_post", "send_newsletter", "reply_in_community"],
+    defaultHandoffTargets: ["analytics"],
+    inputs: "Founder-approved content_items + Policy & Claims Gate pass",
+    outputs: "Live posts, IndexNow pings, PDF / Word (.docx) exports",
+  },
+  {
+    id: "analytics",
+    name: "Meta Ads & Analytics Bot",
+    title: "Growth Attribution & Paid Media Bot",
+    roleSummary: "Manages Meta Ads + CAPI, pulls GA4 attribution & feeds real outcomes back to Intel.",
+    color: "#f59e0b",
+    animation: "analyzing",
+    deskZone: "Ads & Analytics Command",
+    defaultModelTier: "sonnet",
+    defaultDailyBudgetUsd: 1.5,
+    defaultTools: [],
+    defaultHandoffTargets: ["intel", "seo"],
+    inputs: "GA4 Data API, GSC/CrUX, Meta Insights, Sales CAPI stages",
+    outputs: "Real KPI snapshots, fatigue pauses, lessons -> CEO & Intel Bot",
+  },
+];
+
+const TOOL_TO_BOT = new Map<string, string>();
+for (const bot of MARKETING_BOTS) {
+  for (const t of bot.defaultTools) TOOL_TO_BOT.set(t, bot.id);
+}
+
+export function botForTool(toolName: string): string {
+  return TOOL_TO_BOT.get(toolName) ?? "intel";
+}
+
+export function deriveBotStatus(
+  bot: MarketingBotDef,
+  tasks: Array<{ status: string; description: string }>,
+  enabled: boolean,
+): BotWorkStatus {
+  if (!enabled) return "paused";
+  const matching = tasks.filter((t) => {
+    const desc = t.description.toLowerCase();
+    return bot.defaultTools.some((tool) => desc.includes(tool.replace(/_/g, " ")) || desc.includes(tool)) ||
+      desc.includes(bot.id) ||
+      desc.includes(bot.name.toLowerCase());
+  });
+  if (matching.some((t) => t.status === "running")) return "working";
+  if (matching.some((t) => t.status === "needs_approval")) return "awaiting";
+  if (matching.some((t) => t.status === "queued")) return "queued";
+  return "idle";
+}

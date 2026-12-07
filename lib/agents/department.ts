@@ -13,6 +13,7 @@ import { DEPARTMENT_IDS, departmentDef, type ToolFn } from "@/lib/agents/registr
 import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
+import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
 import { parseMcpToolName } from "@/lib/mcp/names";
 
@@ -282,6 +283,28 @@ export async function actOnChoice(
 
   await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
 
+  if (task.agent === "marketing") {
+    const fromBot = botForTool(action.tool);
+    const [{ data: deptCfg }, { data: botCfg }] = await Promise.all([
+      supabase.from("marketing_department_settings").select("auto_handoff").eq("business_id", businessId).maybeSingle(),
+      supabase.from("marketing_bot_configs").select("handoff_targets").eq("business_id", businessId).eq("bot_id", fromBot).maybeSingle(),
+    ]);
+    if (deptCfg?.auto_handoff ?? true) {
+      const defBot = MARKETING_BOTS.find((b) => b.id === fromBot);
+      const targets = (botCfg?.handoff_targets as string[] | undefined) ?? defBot?.defaultHandoffTargets ?? [];
+      if (targets.length > 0) {
+        await supabase.from("marketing_handoffs").insert({
+          business_id: businessId,
+          task_id: taskId,
+          from_bot: fromBot,
+          to_bot: targets[0],
+          summary: toolResult.summary,
+          status: "completed",
+        });
+      }
+    }
+  }
+
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult };
 }
@@ -433,6 +456,28 @@ export async function resolveApproval(taskId: string, approved: boolean) {
   });
 
   await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
+
+  if (task.agent === "marketing") {
+    const fromBot = botForTool(action.tool);
+    const [{ data: deptCfg }, { data: botCfg }] = await Promise.all([
+      supabase.from("marketing_department_settings").select("auto_handoff").eq("business_id", businessId).maybeSingle(),
+      supabase.from("marketing_bot_configs").select("handoff_targets").eq("business_id", businessId).eq("bot_id", fromBot).maybeSingle(),
+    ]);
+    if (deptCfg?.auto_handoff ?? true) {
+      const defBot = MARKETING_BOTS.find((b) => b.id === fromBot);
+      const targets = (botCfg?.handoff_targets as string[] | undefined) ?? defBot?.defaultHandoffTargets ?? [];
+      if (targets.length > 0) {
+        await supabase.from("marketing_handoffs").insert({
+          business_id: businessId,
+          task_id: taskId,
+          from_bot: fromBot,
+          to_bot: targets[0],
+          summary: toolResult.summary,
+          status: "completed",
+        });
+      }
+    }
+  }
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult };

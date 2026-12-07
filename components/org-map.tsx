@@ -154,7 +154,7 @@ export async function OrgMap({
         {nodes.map((n, i) => (
           <Node
             key={n.id}
-            href={`/agents/${n.id}`}
+            href={n.id === "marketing" ? "/departments/marketing" : `/agents/${n.id}`}
             x={n.x}
             y={n.y}
             size={n.executive ? 50 : 44}
@@ -171,6 +171,7 @@ export async function OrgMap({
             state={n.state}
             delay={`${(0.45 + i * 0.05).toFixed(2)}s`}
             agent={n}
+            newTab={!n.executive}
           />
         ))}
 
@@ -196,6 +197,7 @@ function Node({
   delay,
   agent,
   you = false,
+  newTab = false,
 }: {
   href: string;
   x: number;
@@ -207,11 +209,14 @@ function Node({
   delay: string;
   agent?: RosterAgent;
   you?: boolean;
+  newTab?: boolean;
 }) {
   const Icon = agent?.icon ?? UserRound;
   return (
     <Link
       href={href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener noreferrer" : undefined}
       data-state={state}
       aria-label={`${label}: ${sub}`}
       className="org-node group absolute flex flex-col items-center gap-1.5 rounded-xl outline-offset-4"

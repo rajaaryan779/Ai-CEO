@@ -520,3 +520,16 @@ h1,
   inset: -7px;
   border-radius: 9999px;
 }
+
+/* Standalone department workspaces omit the global 240px sidebar gutter. */
+body:has([data-standalone]) {
+  padding-left: 0 !important;
+}
+
+@keyframes desk-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.bot-screen-active {
+  animation: desk-pulse 1.6s ease-in-out infinite;
+}
