@@ -2,7 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ThreeOffice } from "@/components/marketing/three-office";
+import { PixelOffice } from "@/components/marketing/pixel-office/PixelOffice";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
 const STATUS_BADGE: Record<string, { label: string; dot: string; text: string }> = {
@@ -57,7 +57,7 @@ export function OfficeRoom({
         </CardHeader>
 
         <CardContent className="p-3 sm:p-5">
-          <ThreeOffice bots={bots} onOpenAgent={openAgentWindow} />
+          <PixelOffice bots={bots} onOpenAgent={openAgentWindow} />
         </CardContent>
       </Card>
 
