@@ -1,0 +1,871 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Activity,
+  ArrowLeft,
+  Bot,
+  Check,
+  Clock,
+  Cpu,
+  DollarSign,
+  FileText,
+  GitBranch,
+  KeyRound,
+  Plus,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Wrench,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
+import type { MergedMarketingBot } from "@/lib/marketing/workspace";
+
+const PUBLIC_SET = new Set(["publish_article", "publish_social_post", "send_newsletter", "reply_in_community"]);
+
+type AdapterType = "claude_local" | "anthropic_api" | "openai_api" | "openrouter" | "gemini_api" | "custom_http";
+type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "custom";
+
+type EnvRow = { key: string; value: string };
+
+export function AgentDetailPage({
+  bot,
+  allBots,
+  events,
+  businessName,
+  supervisor,
+}: {
+  bot: MergedMarketingBot;
+  allBots: MergedMarketingBot[];
+  events: Array<{ id: string; type: string; agent: string; payload: Record<string, unknown>; created_at: string }>;
+  businessName: string;
+  supervisor: string | null;
+}) {
+  const router = useRouter();
+
+  // Identity & Reporting
+  const [enabled, setEnabled] = useState(bot.enabled);
+  const [displayName, setDisplayName] = useState(bot.display_name);
+  const [title, setTitle] = useState(bot.title);
+  const [reportsTo, setReportsTo] = useState(bot.reports_to || "marketing");
+  const [roleSummary, setRoleSummary] = useState(bot.role_summary);
+
+  // Adapter & Model
+  const [adapterType, setAdapterType] = useState<AdapterType>((bot.adapter_type as AdapterType) || "claude_local");
+  const [modelTier, setModelTier] = useState<BotModelTier>(bot.model_tier);
+
+  // Separate Per-Agent API Key (stored in bot_secrets via service role)
+  const [secretProvider, setSecretProvider] = useState<SecretProvider>(
+    (bot.api_provider as SecretProvider) || "anthropic",
+  );
+  const [maskedKey, setMaskedKey] = useState<string | null>(bot.api_key_masked);
+  const [newApiKey, setNewApiKey] = useState("");
+  const [secretSaving, setSecretSaving] = useState(false);
+  const [secretMessage, setSecretMessage] = useState<string | null>(null);
+  const [secretError, setSecretError] = useState<string | null>(null);
+
+  // Env Vars
+  const [envRows, setEnvRows] = useState<EnvRow[]>(() =>
+    Object.entries(bot.env_vars ?? {}).map(([key, value]) => ({ key, value: String(value ?? "") })),
+  );
+
+  // Markdown Instructions
+  const [instructions, setInstructions] = useState(bot.system_prompt_override ?? "");
+
+  // Run Policy & Heartbeat
+  const [timeoutSec, setTimeoutSec] = useState(String(bot.timeout_sec ?? 300));
+  const [graceSec, setGraceSec] = useState(String(bot.grace_sec ?? 15));
+  const [heartbeatEnabled, setHeartbeatEnabled] = useState(bot.heartbeat_enabled);
+  const [heartbeatSec, setHeartbeatSec] = useState(String(bot.heartbeat_interval_sec ?? 3600));
+  const [wakeOnDemand, setWakeOnDemand] = useState(bot.wake_on_demand);
+  const [cooldownSec, setCooldownSec] = useState(String(bot.cooldown_sec ?? 60));
+  const [maxConcurrent, setMaxConcurrent] = useState(String(bot.max_concurrent_runs ?? 2));
+  const [continueAfterMaxTurn, setContinueAfterMaxTurn] = useState(bot.continue_after_max_turn);
+  const [continuationAttempts, setContinuationAttempts] = useState(String(bot.continuation_attempts ?? 2));
+  const [continuationDelaySec, setContinuationDelaySec] = useState(String(bot.continuation_delay_sec ?? 10));
+
+  // Credit & Spend Cap
+  const [creditCap, setCreditCap] = useState(
+    bot.credit_cap_usd !== null && bot.credit_cap_usd !== undefined ? String(bot.credit_cap_usd) : "5",
+  );
+  const [creditWindow, setCreditWindow] = useState<"daily" | "calendar_month_utc" | "lifetime">(bot.credit_window);
+  const [dailyBudget, setDailyBudget] = useState(String(bot.daily_budget_usd));
+
+  // Tool Permissions
+  const [toolMode, setToolMode] = useState<Record<string, "allowed" | "approval" | "blocked">>(() => {
+    const map: Record<string, "allowed" | "approval" | "blocked"> = {};
+    for (const t of bot.defaultTools) {
+      if (bot.blocked_tools.includes(t)) map[t] = "blocked";
+      else if (bot.approval_tools.includes(t) || PUBLIC_SET.has(t)) map[t] = "approval";
+      else map[t] = "allowed";
+    }
+    return map;
+  });
+
+  // Handoff Targets
+  const [handoffs, setHandoffs] = useState<string[]>(bot.handoff_targets);
+
+  // Save state
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  async function handleSaveAll(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setSaveError(null);
+    setSavedAt(null);
+
+    const allowed_tools = Object.entries(toolMode).filter(([, m]) => m === "allowed").map(([t]) => t);
+    const approval_tools = Object.entries(toolMode).filter(([, m]) => m === "approval").map(([t]) => t);
+    const blocked_tools = Object.entries(toolMode).filter(([, m]) => m === "blocked").map(([t]) => t);
+
+    const env_vars: Record<string, string> = {};
+    for (const row of envRows) {
+      const k = row.key.trim();
+      if (k) env_vars[k] = row.value;
+    }
+
+    const res = await fetch(`/api/marketing/bots/${bot.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        display_name: displayName,
+        title,
+        reports_to: reportsTo,
+        role_summary: roleSummary,
+        adapter_type: adapterType,
+        model_tier: modelTier,
+        enabled,
+        daily_budget_usd: Number(dailyBudget) || 0,
+        credit_cap_usd: Number(creditCap) || 0,
+        credit_window: creditWindow,
+        heartbeat_enabled: heartbeatEnabled,
+        heartbeat_interval_sec: Math.max(60, Number(heartbeatSec) || 3600),
+        timeout_sec: Math.min(3600, Math.max(10, Number(timeoutSec) || 300)),
+        grace_sec: Math.min(300, Math.max(0, Number(graceSec) || 15)),
+        wake_on_demand: wakeOnDemand,
+        cooldown_sec: Math.min(86400, Math.max(0, Number(cooldownSec) || 60)),
+        max_concurrent_runs: Math.min(20, Math.max(1, Number(maxConcurrent) || 2)),
+        continue_after_max_turn: continueAfterMaxTurn,
+        continuation_attempts: Math.min(10, Math.max(0, Number(continuationAttempts) || 2)),
+        continuation_delay_sec: Math.min(600, Math.max(0, Number(continuationDelaySec) || 10)),
+        env_vars,
+        system_prompt_override: instructions.trim() || null,
+        allowed_tools,
+        approval_tools,
+        blocked_tools,
+        handoff_targets: handoffs,
+      }),
+    });
+
+    const json = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) {
+      setSaveError(json.error ?? "Failed to save agent configuration");
+      return;
+    }
+    setSavedAt(new Date().toLocaleTimeString());
+    router.refresh();
+  }
+
+  async function handleSaveSecret() {
+    if (!newApiKey.trim()) return;
+    setSecretSaving(true);
+    setSecretError(null);
+    setSecretMessage(null);
+
+    const res = await fetch(`/api/marketing/bots/${bot.id}/secret`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: secretProvider,
+        api_key: newApiKey.trim(),
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    setSecretSaving(false);
+    if (!res.ok) {
+      setSecretError(json.error ?? "Failed to save API key");
+      return;
+    }
+    setMaskedKey(json.api_key_masked ?? null);
+    setNewApiKey("");
+    setSecretMessage("Per-agent API key encrypted & saved server-side.");
+    router.refresh();
+  }
+
+  async function handleDeleteSecret() {
+    setSecretSaving(true);
+    setSecretError(null);
+    setSecretMessage(null);
+
+    const res = await fetch(`/api/marketing/bots/${bot.id}/secret`, { method: "DELETE" });
+    const json = await res.json().catch(() => ({}));
+    setSecretSaving(false);
+    if (!res.ok) {
+      setSecretError(json.error ?? "Failed to remove API key");
+      return;
+    }
+    setMaskedKey(null);
+    setSecretMessage("Removed per-agent key. Falling back to workspace default.");
+    router.refresh();
+  }
+
+  const botEvents = events.filter((ev) => {
+    const raw = JSON.stringify(ev.payload).toLowerCase();
+    return (
+      raw.includes(bot.id) ||
+      raw.includes(bot.display_name.toLowerCase()) ||
+      bot.defaultTools.some((t) => raw.includes(t))
+    );
+  });
+  const displayEvents = botEvents.length > 0 ? botEvents : events.slice(0, 12);
+
+  const capNum = Number(creditCap) || 0;
+  const spentPct = capNum > 0 ? Math.min(100, Math.round((bot.credit_spent_usd / capNum) * 100)) : 0;
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/departments/marketing"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" />
+              Marketing Office
+            </Link>
+            <span
+              className="flex size-10 items-center justify-center rounded-full text-white shadow-sm"
+              style={{ background: bot.color }}
+            >
+              <Bot className="size-5" />
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-semibold tracking-tight">{displayName}</h1>
+                <Badge variant="outline" className="text-[11px]">
+                  {bot.status}
+                </Badge>
+                <Badge variant="secondary" className="font-mono text-[10px]">
+                  {bot.id}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {businessName} · {bot.deskZone} · {title}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {savedAt && (
+              <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+                <Check className="size-3.5" /> Saved at {savedAt}
+              </span>
+            )}
+            {saveError && <span className="text-xs text-destructive">{saveError}</span>}
+            <Button type="button" onClick={handleSaveAll} disabled={saving} className="gap-1.5">
+              <Save className="size-3.5" />
+              {saving ? "Saving..." : "Save Agent Settings"}
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-3">
+        {/* Left 2 Columns: Paperclip Configuration */}
+        <form onSubmit={handleSaveAll} className="flex flex-col gap-6 lg:col-span-2">
+          {/* 1. Identity & Reporting */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bot className="size-4 text-primary" />
+                <h2 className="text-sm font-semibold uppercase tracking-wide">Identity &amp; Reporting</h2>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  className="size-4 accent-primary"
+                />
+                <span>{enabled ? "Agent Active" : "Paused"}</span>
+              </label>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Display Name</span>
+                <input
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Title</span>
+                <input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Reports To</span>
+                <select
+                  value={reportsTo}
+                  onChange={(e) => setReportsTo(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                >
+                  <option value="marketing">
+                    Marketing Lead{supervisor ? ` (${supervisor})` : ""}
+                  </option>
+                  <option value="ceo">AI CEO</option>
+                  {allBots
+                    .filter((b) => b.id !== bot.id)
+                    .map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.display_name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+
+            <label className="mt-4 flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">Role Summary</span>
+              <input
+                value={roleSummary}
+                onChange={(e) => setRoleSummary(e.target.value)}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+              />
+            </label>
+          </section>
+
+          {/* 2. Adapter, Model & Separate Per-Agent API Key + Env Vars */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <Cpu className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold uppercase tracking-wide">
+                Adapter, Model &amp; Per-Agent Credentials
+              </h2>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Adapter Type</span>
+                <select
+                  value={adapterType}
+                  onChange={(e) => setAdapterType(e.target.value as AdapterType)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                >
+                  <option value="claude_local">Claude Code Local (claude_local)</option>
+                  <option value="anthropic_api">Anthropic Messages API</option>
+                  <option value="openai_api">OpenAI Responses API</option>
+                  <option value="openrouter">OpenRouter Gateway</option>
+                  <option value="gemini_api">Google Gemini API</option>
+                  <option value="custom_http">Custom HTTP Agent</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Model Tier</span>
+                <select
+                  value={modelTier}
+                  onChange={(e) => setModelTier(e.target.value as BotModelTier)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                >
+                  <option value="haiku">Haiku (Fast / Low Cost)</option>
+                  <option value="sonnet">Sonnet (Balanced)</option>
+                  <option value="opus">Opus (Deep Strategy)</option>
+                </select>
+              </label>
+            </div>
+
+            {/* Separate Per-Agent API Key */}
+            <div className="mt-5 rounded-lg border border-border bg-background/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="size-4 text-attention" />
+                  <span className="text-xs font-semibold uppercase tracking-wide">Separate Per-Agent API Key</span>
+                </div>
+                {maskedKey ? (
+                  <Badge variant="outline" className="font-mono text-[11px] text-emerald-400">
+                    {secretProvider}: {maskedKey}
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="text-[11px]">
+                    Using workspace default key
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Stored server-side only via service role (<code className="font-mono">bot_secrets</code>). Never
+                returned unmasked to the browser.
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <select
+                  value={secretProvider}
+                  onChange={(e) => setSecretProvider(e.target.value as SecretProvider)}
+                  className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                >
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <input
+                  type="password"
+                  value={newApiKey}
+                  onChange={(e) => setNewApiKey(e.target.value)}
+                  placeholder="Paste new per-agent API key (sk-...)"
+                  autoComplete="off"
+                  className="min-w-[220px] flex-1 rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={secretSaving || newApiKey.trim().length < 8}
+                  onClick={handleSaveSecret}
+                >
+                  {secretSaving ? "Saving..." : "Save Key"}
+                </Button>
+                {maskedKey && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={secretSaving}
+                    onClick={handleDeleteSecret}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+              {secretMessage && <p className="mt-2 text-xs text-emerald-400">{secretMessage}</p>}
+              {secretError && <p className="mt-2 text-xs text-destructive">{secretError}</p>}
+            </div>
+
+            {/* Env Vars Editor */}
+            <div className="mt-5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Environment Variables (env_vars)
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setEnvRows((prev) => [...prev, { key: "", value: "" }])}
+                  className="h-7 gap-1 text-xs"
+                >
+                  <Plus className="size-3" /> Add Var
+                </Button>
+              </div>
+              {envRows.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+                  No per-agent environment variables configured.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {envRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        value={row.key}
+                        onChange={(e) =>
+                          setEnvRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, key: e.target.value } : r)),
+                          )
+                        }
+                        placeholder="ENV_KEY"
+                        className="w-1/3 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                      />
+                      <input
+                        value={row.value}
+                        onChange={(e) =>
+                          setEnvRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)),
+                          )
+                        }
+                        placeholder="value"
+                        className="flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => setEnvRows((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove env var"
+                      >
+                        <Trash2 className="size-3.5 text-muted-foreground" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 3. Markdown Agent Instructions */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText className="size-4 text-primary" />
+                <h2 className="text-sm font-semibold uppercase tracking-wide">Agent Instructions (Markdown)</h2>
+              </div>
+              <span className="font-mono text-[11px] text-muted-foreground">{instructions.length} / 4000</span>
+            </div>
+            <textarea
+              rows={9}
+              maxLength={4000}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder={`# ${displayName} Operating Instructions\n\n- Always cite verified Claims Library IDs.\n- Respect channel frequency caps.`}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2.5 font-mono text-xs leading-relaxed outline-none focus:border-primary"
+            />
+          </section>
+
+          {/* 4. Run Policy & Heartbeat */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <Clock className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold uppercase tracking-wide">Run Policy &amp; Heartbeat</h2>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Timeout (sec)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={3600}
+                  value={timeoutSec}
+                  onChange={(e) => setTimeoutSec(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Grace Period (sec)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  value={graceSec}
+                  onChange={(e) => setGraceSec(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Max Concurrent Runs</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={maxConcurrent}
+                  onChange={(e) => setMaxConcurrent(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Heartbeat Interval (sec)</span>
+                <input
+                  type="number"
+                  min={60}
+                  max={86400}
+                  value={heartbeatSec}
+                  onChange={(e) => setHeartbeatSec(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Cooldown (sec)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={86400}
+                  value={cooldownSec}
+                  onChange={(e) => setCooldownSec(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <div className="flex flex-col justify-end gap-2 pb-1">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={heartbeatEnabled}
+                    onChange={(e) => setHeartbeatEnabled(e.target.checked)}
+                    className="size-4 accent-primary"
+                  />
+                  Auto Heartbeat
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={wakeOnDemand}
+                    onChange={(e) => setWakeOnDemand(e.target.checked)}
+                    className="size-4 accent-primary"
+                  />
+                  Wake on Demand
+                </label>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-4 border-t border-border pt-4 sm:grid-cols-3">
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={continueAfterMaxTurn}
+                  onChange={(e) => setContinueAfterMaxTurn(e.target.checked)}
+                  className="size-4 accent-primary"
+                />
+                Continue After Max Turn
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Continuation Attempts</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={continuationAttempts}
+                  onChange={(e) => setContinuationAttempts(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Continuation Delay (sec)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  value={continuationDelaySec}
+                  onChange={(e) => setContinuationDelaySec(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* 5. Credit & Spend Cap */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <DollarSign className="size-4 text-primary" />
+                <h2 className="text-sm font-semibold uppercase tracking-wide">Credit &amp; Spend Cap</h2>
+              </div>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                Spent: ${bot.credit_spent_usd.toFixed(2)} {capNum > 0 ? `/ $${capNum.toFixed(2)} (${spentPct}%)` : ""}
+              </span>
+            </div>
+
+            {capNum > 0 && (
+              <div className="mb-4 h-1.5 w-full overflow-hidden rounded-full bg-background">
+                <div
+                  className="h-full bg-primary transition-all"
+                  style={{ width: `${spentPct}%` }}
+                />
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Credit Cap ($)</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  value={creditCap}
+                  onChange={(e) => setCreditCap(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Window</span>
+                <select
+                  value={creditWindow}
+                  onChange={(e) => setCreditWindow(e.target.value as "daily" | "calendar_month_utc" | "lifetime")}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
+                >
+                  <option value="lifetime">Lifetime Credit ($X total)</option>
+                  <option value="daily">Daily Cap</option>
+                  <option value="calendar_month_utc">Monthly (UTC)</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Soft Daily Budget ($)</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  value={dailyBudget}
+                  onChange={(e) => setDailyBudget(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm tabular-nums outline-none focus:border-primary"
+                />
+              </label>
+            </div>
+          </section>
+
+          {/* 6. Tool Permissions & Handoffs */}
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-4 flex items-center gap-2">
+              <Wrench className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold uppercase tracking-wide">Tool Permissions</h2>
+            </div>
+
+            {bot.defaultTools.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Orchestration &amp; analytics sub-agent (operates via scheduled workflows &amp; connectors).
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {bot.defaultTools.map((t) => {
+                  const lockedPublic = PUBLIC_SET.has(t);
+                  return (
+                    <div key={t} className="flex items-center justify-between rounded-lg border border-border bg-background/60 px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <code className="font-mono text-xs">{t}</code>
+                        {lockedPublic && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-attention">
+                            <ShieldAlert className="size-3" /> Public Gate
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        value={toolMode[t] ?? "allowed"}
+                        onChange={(e) =>
+                          setToolMode((prev) => ({
+                            ...prev,
+                            [t]: e.target.value as "allowed" | "approval" | "blocked",
+                          }))
+                        }
+                        className="rounded border border-border bg-card px-2 py-1 text-xs"
+                      >
+                        {!lockedPublic && <option value="allowed">Allowed</option>}
+                        <option value="approval">Require Approval</option>
+                        <option value="blocked">Blocked</option>
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="mt-5 border-t border-border pt-4">
+              <div className="mb-2 flex items-center gap-2">
+                <GitBranch className="size-4 text-primary" />
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Handoff Targets
+                </h3>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {MARKETING_BOTS.filter((b) => b.id !== bot.id).map((other) => {
+                  const checked = handoffs.includes(other.id);
+                  return (
+                    <label
+                      key={other.id}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-xs"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setHandoffs((prev) =>
+                            e.target.checked ? [...prev, other.id] : prev.filter((x) => x !== other.id),
+                          )
+                        }
+                        className="accent-primary"
+                      />
+                      {other.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </form>
+
+        {/* Right Column: Live Runs Log & Telemetry */}
+        <aside className="flex flex-col gap-6">
+          <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <Activity className="size-4 text-primary" />
+              <h2 className="text-sm font-semibold uppercase tracking-wide">Live Runs &amp; Queue</h2>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="rounded-lg border border-border bg-background/70 p-2">
+                <p className="text-base font-semibold tabular-nums">{bot.task_counts.running}</p>
+                <p className="text-[10px] text-muted-foreground">Running</p>
+              </div>
+              <div className="rounded-lg border border-border bg-background/70 p-2">
+                <p className="text-base font-semibold tabular-nums">{bot.task_counts.queued}</p>
+                <p className="text-[10px] text-muted-foreground">Queued</p>
+              </div>
+              <div className="rounded-lg border border-border bg-background/70 p-2">
+                <p className="text-base font-semibold tabular-nums text-attention">{bot.task_counts.awaiting}</p>
+                <p className="text-[10px] text-muted-foreground">Awaiting</p>
+              </div>
+              <div className="rounded-lg border border-border bg-background/70 p-2">
+                <p className="text-base font-semibold tabular-nums text-emerald-400">{bot.task_counts.done}</p>
+                <p className="text-[10px] text-muted-foreground">Done</p>
+              </div>
+            </div>
+
+            {bot.active_task && (
+              <div className="mt-3 rounded-lg border border-primary/40 bg-primary/5 p-3 text-xs">
+                <p className="font-semibold text-primary">Active Task</p>
+                <p className="mt-1 text-foreground">{bot.active_task}</p>
+              </div>
+            )}
+
+            <div className="mt-4 space-y-2 text-[11px] text-muted-foreground">
+              <p>
+                <span className="font-medium text-foreground">Inputs:</span> {bot.inputs}
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Outputs:</span> {bot.outputs}
+              </p>
+            </div>
+          </section>
+
+          <section className="flex-1 rounded-xl border border-border bg-card p-5">
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">Live Runs Log</h2>
+            {displayEvents.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                No recent runs logged yet.
+              </p>
+            ) : (
+              <div className="flex max-h-[680px] flex-col gap-2 overflow-y-auto pr-1">
+                {displayEvents.slice(0, 20).map((ev) => (
+                  <div key={ev.id} className="rounded-lg border border-border bg-background/70 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {ev.type}
+                      </Badge>
+                      <span className="text-[10px] text-muted-foreground">
+                        {new Date(ev.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] text-muted-foreground">
+                      {JSON.stringify(ev.payload).slice(0, 260)}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </aside>
+      </main>
+    </div>
+  );
+}

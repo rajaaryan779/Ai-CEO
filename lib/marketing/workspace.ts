@@ -1,4 +1,5 @@
 import { getSupabase } from "@/lib/supabase/server";
+import { getServiceSupabase } from "@/lib/supabase/admin";
 import {
   DEFAULT_CHANNEL_CAPS,
   MARKETING_BOTS,
@@ -15,7 +16,9 @@ import { normalizeKnowledgeScope, type KnowledgeScope } from "@/lib/marketing/ra
 
 export type MergedMarketingBot = MarketingBotDef & {
   display_name: string;
+  reports_to: string;
   role_summary: string;
+  adapter_type: string;
   model_tier: BotModelTier;
   enabled: boolean;
   daily_budget_usd: number;
@@ -24,7 +27,17 @@ export type MergedMarketingBot = MarketingBotDef & {
   credit_spent_usd: number;
   heartbeat_enabled: boolean;
   heartbeat_interval_sec: number;
+  timeout_sec: number;
+  grace_sec: number;
+  wake_on_demand: boolean;
+  cooldown_sec: number;
   max_concurrent_runs: number;
+  continue_after_max_turn: boolean;
+  continuation_attempts: number;
+  continuation_delay_sec: number;
+  env_vars: Record<string, string>;
+  api_provider: string | null;
+  api_key_masked: string | null;
   system_prompt_override: string | null;
   allowed_tools: string[];
   approval_tools: string[];
@@ -56,6 +69,28 @@ export async function getPrimaryBusiness() {
   return data;
 }
 
+async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { provider: string; api_key_masked: string }>> {
+  const map = new Map<string, { provider: string; api_key_masked: string }>();
+  try {
+    const svc = getServiceSupabase();
+    const { data, error } = await svc
+      .from("bot_secrets")
+      .select("bot_id, provider, api_key_masked")
+      .eq("business_id", businessId);
+    if (!error && data) {
+      for (const row of data) {
+        map.set(row.bot_id as string, {
+          provider: (row.provider as string) ?? "anthropic",
+          api_key_masked: row.api_key_masked as string,
+        });
+      }
+    }
+  } catch {
+    // SUPABASE_SERVICE_ROLE_KEY or bot_secrets table may not be configured yet
+  }
+  return map;
+}
+
 export async function getMarketingWorkspaceData() {
   const business = await getPrimaryBusiness();
   if (!business) return null;
@@ -64,6 +99,7 @@ export async function getMarketingWorkspaceData() {
   const [
     settingsRes,
     botConfigsRes,
+    botSecretsMap,
     handoffsRes,
     tasksRes,
     contentRes,
@@ -81,6 +117,7 @@ export async function getMarketingWorkspaceData() {
   ] = await Promise.all([
     supabase.from("marketing_department_settings").select("*").eq("business_id", business.id).maybeSingle(),
     supabase.from("marketing_bot_configs").select("*").eq("business_id", business.id),
+    loadBotSecretsSafe(business.id),
     supabase.from("marketing_handoffs").select("*").eq("business_id", business.id).order("created_at", { ascending: false }).limit(25),
     supabase
       .from("tasks")
@@ -91,7 +128,7 @@ export async function getMarketingWorkspaceData() {
       .limit(40),
     supabase
       .from("content_items")
-      .select("id, title, kind, channel, status, scheduled_for, created_at")
+      .select("id, title, kind, channel, status, scheduled_for, post_format, media_urls, video_url, created_at")
       .eq("business_id", business.id)
       .order("created_at", { ascending: false })
       .limit(30),
@@ -177,11 +214,15 @@ export async function getMarketingWorkspaceData() {
       const creditSpentCents = policy
         ? await spendCentsInWindow(business.id, policy.window_kind, "agent", `marketing:${def.id}`)
         : 0;
+      const secret = botSecretsMap.get(def.id);
 
       return {
         ...def,
         display_name: (c?.display_name as string) ?? def.name,
+        title: (c?.title as string) ?? def.title,
+        reports_to: (c?.reports_to as string) ?? "marketing",
         role_summary: (c?.role_summary as string) ?? def.roleSummary,
+        adapter_type: (c?.adapter_type as string) ?? "claude_local",
         model_tier: ((c?.model_tier as BotModelTier) ?? def.defaultModelTier),
         enabled,
         daily_budget_usd: c ? Number(c.daily_budget_usd) : def.defaultDailyBudgetUsd,
@@ -190,7 +231,17 @@ export async function getMarketingWorkspaceData() {
         credit_spent_usd: creditSpentCents / 100,
         heartbeat_enabled: c?.heartbeat_enabled ?? false,
         heartbeat_interval_sec: c?.heartbeat_interval_sec ?? 3600,
+        timeout_sec: (c?.timeout_sec as number) ?? 300,
+        grace_sec: (c?.grace_sec as number) ?? 15,
+        wake_on_demand: (c?.wake_on_demand as boolean) ?? true,
+        cooldown_sec: (c?.cooldown_sec as number) ?? 60,
         max_concurrent_runs: c?.max_concurrent_runs ?? 2,
+        continue_after_max_turn: (c?.continue_after_max_turn as boolean) ?? false,
+        continuation_attempts: (c?.continuation_attempts as number) ?? 2,
+        continuation_delay_sec: (c?.continuation_delay_sec as number) ?? 10,
+        env_vars: ((c?.env_vars as Record<string, string>) ?? {}),
+        api_provider: secret?.provider ?? null,
+        api_key_masked: secret?.api_key_masked ?? null,
         system_prompt_override: (c?.system_prompt_override as string | null) ?? null,
         allowed_tools: (c?.allowed_tools as string[]) ?? def.defaultTools,
         approval_tools: (c?.approval_tools as string[]) ?? [],

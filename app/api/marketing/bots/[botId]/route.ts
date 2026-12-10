@@ -25,6 +25,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ botId
         business_id: business.id,
         bot_id: botId,
         display_name: botFields.display_name ?? def.name,
+        title: botFields.title ?? def.title,
         role_summary: botFields.role_summary ?? def.roleSummary,
         ...botFields,
         updated_at: new Date().toISOString(),

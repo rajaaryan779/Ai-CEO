@@ -11,12 +11,11 @@ export function OrgHierarchy({
   supervisor,
   bots,
   totalTasks,
-  onSelectBot,
 }: {
   supervisor: string | null;
   bots: MergedMarketingBot[];
   totalTasks: number;
-  onSelectBot: (botId: string) => void;
+  onSelectBot?: (botId: string) => void;
 }) {
   return (
     <Card>
@@ -108,7 +107,19 @@ export function OrgHierarchy({
                 <span>Queued: {bot.task_counts.queued}</span>
               </div>
 
-              <Button size="sm" variant="outline" onClick={() => onSelectBot(bot.id)} className="w-full gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <Link
+                    href={`/departments/marketing/agents/${bot.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  />
+                }
+                className="w-full gap-1.5"
+              >
                 <SlidersHorizontal className="size-3.5" />
                 Configure Bot Settings
               </Button>

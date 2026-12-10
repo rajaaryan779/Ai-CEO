@@ -3,10 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Globe, Megaphone, Plug, Share2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Globe, KeyRound, Megaphone, Plug, Share2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CONNECTOR_SCHEMAS } from "@/lib/marketing/connector-schemas";
 
 type DeptConn = {
   id: string;
@@ -14,6 +15,7 @@ type DeptConn = {
   category: string;
   account_label: string | null;
   status: string;
+  config?: Record<string, unknown>;
 };
 
 const PLATFORM_CATALOG: Array<{
@@ -45,29 +47,98 @@ export function ConnectorsTab({
   connections: DeptConn[];
 }) {
   const router = useRouter();
-  const [editing, setEditing] = useState<string | null>(null);
-  const [label, setLabel] = useState("");
-  const [status, setStatus] = useState<"connected" | "dry_run" | "disconnected">("dry_run");
-  const [saving, setSaving] = useState(false);
+  const [modalPlatform, setModalPlatform] = useState<(typeof PLATFORM_CATALOG)[number] | null>(null);
+  const [accountLabel, setAccountLabel] = useState("");
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState<"live" | "dry_run" | "disconnect" | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const byPlatform = new Map(connections.map((c) => [c.platform, c]));
 
-  async function savePlatform(p: (typeof PLATFORM_CATALOG)[number]) {
-    setSaving(true);
+  function openModal(p: (typeof PLATFORM_CATALOG)[number]) {
+    const existing = byPlatform.get(p.platform);
+    const schema = CONNECTOR_SCHEMAS[p.platform];
+    const initial: Record<string, string> = {};
+    if (schema) {
+      for (const f of schema.fields) {
+        const raw = existing?.config?.[f.key];
+        initial[f.key] = typeof raw === "string" ? raw : "";
+      }
+    }
+    setModalPlatform(p);
+    setAccountLabel(existing?.account_label ?? "");
+    setFieldValues(initial);
+    setFeedback(null);
+  }
+
+  function closeModal() {
+    setModalPlatform(null);
+    setFeedback(null);
+    setSubmitting(null);
+  }
+
+  async function testAndConnect(mode: "live" | "dry_run") {
+    if (!modalPlatform) return;
+    setSubmitting(mode);
+    setFeedback(null);
+
+    try {
+      const res = await fetch("/api/marketing/connections/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: modalPlatform.platform,
+          category: modalPlatform.category,
+          account_label: accountLabel.trim() || modalPlatform.name,
+          mode,
+          config: fieldValues,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
+      if (!res.ok) {
+        setFeedback({ kind: "err", text: json.error ?? "Verification failed." });
+        setSubmitting(null);
+        return;
+      }
+      setFeedback({
+        kind: "ok",
+        text: json.detail ?? (mode === "live" ? "Connected & verified live!" : "Saved as dry-run."),
+      });
+      setSubmitting(null);
+      router.refresh();
+      setTimeout(() => {
+        closeModal();
+      }, 900);
+    } catch (err) {
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Network error while testing connection.",
+      });
+      setSubmitting(null);
+    }
+  }
+
+  async function disconnectPlatform() {
+    if (!modalPlatform) return;
+    setSubmitting("disconnect");
+    setFeedback(null);
     await fetch("/api/marketing/connections", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        platform: p.platform,
-        category: p.category,
-        account_label: label.trim() || p.name,
-        status,
+        platform: modalPlatform.platform,
+        category: modalPlatform.category,
+        account_label: accountLabel.trim() || modalPlatform.name,
+        status: "disconnected",
       }),
     });
-    setSaving(false);
-    setEditing(null);
+    setSubmitting(null);
     router.refresh();
+    closeModal();
   }
+
+  const activeSchema = modalPlatform ? CONNECTOR_SCHEMAS[modalPlatform.platform] : null;
+  const activeExisting = modalPlatform ? byPlatform.get(modalPlatform.platform) : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -90,7 +161,6 @@ export function ConnectorsTab({
           {PLATFORM_CATALOG.map((p) => {
             const existing = byPlatform.get(p.platform);
             const curStatus = existing?.status ?? "disconnected";
-            const isEdit = editing === p.platform;
 
             return (
               <div key={p.platform} className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-background/70 p-3.5">
@@ -121,44 +191,22 @@ export function ConnectorsTab({
                   )}
                 </div>
 
-                {isEdit ? (
-                  <div className="flex flex-col gap-2 border-t border-border pt-2">
-                    <input
-                      value={label}
-                      onChange={(e) => setLabel(e.target.value)}
-                      placeholder="Handle / Page / Site URL"
-                      className="rounded border border-border bg-card px-2.5 py-1 text-xs outline-none focus:border-primary"
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={status}
-                        onChange={(e) => setStatus(e.target.value as "connected" | "dry_run" | "disconnected")}
-                        className="flex-1 rounded border border-border bg-card px-2 py-1 text-xs"
-                      >
-                        <option value="connected">Connected (Live)</option>
-                        <option value="dry_run">Dry Run (Safe Test)</option>
-                        <option value="disconnected">Disconnected</option>
-                      </select>
-                      <Button size="xs" disabled={saving} onClick={() => savePlatform(p)}>
-                        Save
-                      </Button>
-                      <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
+                {p.platform === "tiktok_bluesky_mcp" ? (
+                  <Link
+                    href="/connections"
+                    className="inline-flex h-7 w-full items-center justify-center rounded-md border border-border bg-background px-2.5 text-xs font-medium hover:bg-accent"
+                  >
+                    Configure MCP Sidecar →
+                  </Link>
                 ) : (
                   <Button
                     size="xs"
                     variant="outline"
-                    onClick={() => {
-                      setEditing(p.platform);
-                      setLabel(existing?.account_label ?? "");
-                      setStatus((existing?.status as "connected" | "dry_run" | "disconnected") ?? "dry_run");
-                    }}
-                    className="w-full"
+                    onClick={() => openModal(p)}
+                    className="w-full gap-1.5"
                   >
-                    {curStatus === "disconnected" ? "Connect Platform" : "Configure"}
+                    <KeyRound className="size-3" />
+                    {curStatus === "disconnected" ? "Connect / Configure" : "Configure"}
                   </Button>
                 )}
               </div>
@@ -166,6 +214,134 @@ export function ConnectorsTab({
           })}
         </CardContent>
       </Card>
+
+      {modalPlatform && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <KeyRound className="size-4 text-primary" />
+                  {modalPlatform.name}
+                </h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {activeSchema?.testDescription ?? modalPlatform.hint}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-lg p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label="Close modal"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Account / Page Label
+                </label>
+                <input
+                  value={accountLabel}
+                  onChange={(e) => setAccountLabel(e.target.value)}
+                  placeholder={modalPlatform.name}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-primary"
+                />
+              </div>
+
+              {activeSchema?.fields.map((field) => (
+                <div key={field.key}>
+                  <label className="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                    <span>
+                      {field.label}
+                      {field.required && <span className="ml-0.5 text-primary">*</span>}
+                    </span>
+                    {field.secret && (
+                      <span className="font-mono text-[10px] text-muted-foreground/80">server-only</span>
+                    )}
+                  </label>
+                  {field.type === "textarea" ? (
+                    <textarea
+                      rows={3}
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                      }
+                      placeholder={field.placeholder}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary"
+                    />
+                  ) : (
+                    <input
+                      type={field.type === "password" ? "password" : "text"}
+                      value={fieldValues[field.key] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                      }
+                      placeholder={field.placeholder}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-primary"
+                    />
+                  )}
+                </div>
+              ))}
+
+              {feedback && (
+                <div
+                  className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+                    feedback.kind === "ok"
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                      : "border-destructive/50 bg-destructive/10 text-destructive"
+                  }`}
+                >
+                  {feedback.kind === "ok" ? (
+                    <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  )}
+                  <span>{feedback.text}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div>
+                {activeExisting && activeExisting.status !== "disconnected" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={submitting !== null}
+                    onClick={disconnectPlatform}
+                    className="text-xs text-destructive hover:text-destructive"
+                  >
+                    {submitting === "disconnect" ? "Disconnecting..." : "Disconnect"}
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={submitting !== null}
+                  onClick={() => testAndConnect("dry_run")}
+                >
+                  {submitting === "dry_run" ? "Saving..." : "Save as Dry-Run"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={submitting !== null}
+                  onClick={() => testAndConnect("live")}
+                >
+                  {submitting === "live" ? "Testing Live..." : "Test & Connect Live"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -17,6 +17,9 @@ export const ManualPostCreateSchema = z.object({
   channel: z.string().trim().min(1).max(60),
   body: z.string().trim().min(1).max(20000),
   scheduled_for: z.string().min(1),
+  post_format: z.enum(["text", "image", "carousel", "pdf_carousel", "video", "reel"]).default("text"),
+  media_urls: z.array(z.string().trim().url()).max(10).default([]),
+  video_url: z.string().trim().url().optional(),
 });
 
 export const DepartmentUploadSchema = z.object({
@@ -36,7 +39,10 @@ export const DepartmentConnectionUpsertSchema = z.object({
 
 export const BotConfigPatchSchema = z.object({
   display_name: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+  reports_to: z.string().trim().min(1).max(60).optional(),
   role_summary: z.string().trim().min(1).max(300).optional(),
+  adapter_type: z.enum(["claude_local", "anthropic_api", "openai_api", "openrouter", "gemini_api", "custom_http"]).optional(),
   model_tier: z.enum(["haiku", "sonnet", "opus"]).optional(),
   enabled: z.boolean().optional(),
   daily_budget_usd: z.coerce.number().min(0).max(10_000).optional(),
@@ -44,7 +50,15 @@ export const BotConfigPatchSchema = z.object({
   credit_window: z.enum(["daily", "calendar_month_utc", "lifetime"]).optional(),
   heartbeat_enabled: z.boolean().optional(),
   heartbeat_interval_sec: z.coerce.number().int().min(60).max(86400).optional(),
+  timeout_sec: z.coerce.number().int().min(10).max(3600).optional(),
+  grace_sec: z.coerce.number().int().min(0).max(300).optional(),
+  wake_on_demand: z.boolean().optional(),
+  cooldown_sec: z.coerce.number().int().min(0).max(86400).optional(),
   max_concurrent_runs: z.coerce.number().int().min(1).max(20).optional(),
+  continue_after_max_turn: z.boolean().optional(),
+  continuation_attempts: z.coerce.number().int().min(0).max(10).optional(),
+  continuation_delay_sec: z.coerce.number().int().min(0).max(600).optional(),
+  env_vars: z.record(z.string().trim().min(1).max(80), z.string().max(2000)).optional(),
   system_prompt_override: z.string().max(4000).nullable().optional(),
   allowed_tools: z.array(z.string()).optional(),
   approval_tools: z.array(z.string()).optional(),

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
 import { DepartmentConnectionUpsertSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { maskConfigSecrets } from "@/lib/marketing/connector-schemas";
 
 export async function GET() {
   const business = await getPrimaryBusiness();
@@ -13,7 +14,12 @@ export async function GET() {
     .eq("business_id", business.id)
     .eq("department", "marketing")
     .order("platform", { ascending: true });
-  return NextResponse.json({ connections: data ?? [] });
+
+  const connections = (data ?? []).map((conn) => ({
+    ...conn,
+    config: maskConfigSecrets((conn.config as Record<string, unknown>) ?? {}),
+  }));
+  return NextResponse.json({ connections });
 }
 
 export async function POST(request: Request) {
@@ -37,5 +43,9 @@ export async function POST(request: Request) {
     .select()
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ connection: data });
+  return NextResponse.json({
+    connection: data
+      ? { ...data, config: maskConfigSecrets((data.config as Record<string, unknown>) ?? {}) }
+      : null,
+  });
 }
