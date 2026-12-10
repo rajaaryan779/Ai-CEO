@@ -11,6 +11,7 @@ import { supervisorOf, teamFor } from "@/lib/team";
 import { budgetPoliciesFor, spendCentsInWindow, todaySpendUsd } from "@/lib/policy/budget";
 import type { BudgetPolicyRecord } from "@/lib/policy/budget-math";
 import { servesDepartment } from "@/lib/mcp/names";
+import { normalizeKnowledgeScope, type KnowledgeScope } from "@/lib/marketing/rag";
 
 export type MergedMarketingBot = MarketingBotDef & {
   display_name: string;
@@ -41,6 +42,7 @@ export type DepartmentSettingsState = {
   auto_route: boolean;
   auto_handoff: boolean;
   feedback_loop_enabled: boolean;
+  knowledge_scope: KnowledgeScope;
   channel_caps: Record<string, number>;
 };
 
@@ -74,6 +76,8 @@ export async function getMarketingWorkspaceData() {
     policies,
     incidentsRes,
     spentToday,
+    docsRes,
+    deptConnsRes,
   ] = await Promise.all([
     supabase.from("marketing_department_settings").select("*").eq("business_id", business.id).maybeSingle(),
     supabase.from("marketing_bot_configs").select("*").eq("business_id", business.id),
@@ -123,6 +127,17 @@ export async function getMarketingWorkspaceData() {
       .order("created_at", { ascending: false })
       .limit(10),
     todaySpendUsd("marketing"),
+    supabase
+      .from("documents")
+      .select("id, title, kind, department, created_at, updated_at")
+      .eq("business_id", business.id)
+      .order("updated_at", { ascending: false })
+      .limit(40),
+    supabase
+      .from("department_connections")
+      .select("*")
+      .eq("business_id", business.id)
+      .eq("department", "marketing"),
   ]);
 
   const s = settingsRes.data;
@@ -133,6 +148,7 @@ export async function getMarketingWorkspaceData() {
     auto_route: s?.auto_route ?? true,
     auto_handoff: s?.auto_handoff ?? true,
     feedback_loop_enabled: s?.feedback_loop_enabled ?? true,
+    knowledge_scope: normalizeKnowledgeScope(s?.knowledge_scope),
     channel_caps: (s?.channel_caps as Record<string, number>) ?? DEFAULT_CHANNEL_CAPS,
   };
 
@@ -210,6 +226,8 @@ export async function getMarketingWorkspaceData() {
     budgetPolicies: policies,
     budgetIncidents: incidentsRes.data ?? [],
     spentToday,
+    documents: docsRes.data ?? [],
+    departmentConnections: deptConnsRes.data ?? [],
   };
 }
 

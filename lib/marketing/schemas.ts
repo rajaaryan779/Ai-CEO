@@ -7,7 +7,31 @@ export const DepartmentSettingsPatchSchema = z.object({
   auto_route: z.boolean().optional(),
   auto_handoff: z.boolean().optional(),
   feedback_loop_enabled: z.boolean().optional(),
+  knowledge_scope: z.enum(["department_only", "global_and_department", "global_only"]).optional(),
   channel_caps: z.record(z.string(), z.coerce.number().int().min(0).max(50)).optional(),
+});
+
+export const ManualPostCreateSchema = z.object({
+  title: z.string().trim().min(2).max(200),
+  kind: z.enum(["social", "article", "newsletter", "press", "community_reply"]).default("social"),
+  channel: z.string().trim().min(1).max(60),
+  body: z.string().trim().min(1).max(20000),
+  scheduled_for: z.string().min(1),
+});
+
+export const DepartmentUploadSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  kind: z.enum(["sop", "playbook", "faq", "policy", "pricing", "brand", "messaging", "other"]).default("playbook"),
+  body: z.string().trim().min(10).max(200000),
+  scope: z.enum(["department", "global"]).default("department"),
+});
+
+export const DepartmentConnectionUpsertSchema = z.object({
+  platform: z.string().trim().min(1).max(60),
+  category: z.enum(["social", "cms", "paid_ads", "analytics", "email", "rag_mcp"]),
+  account_label: z.string().trim().max(120).optional(),
+  status: z.enum(["connected", "dry_run", "disconnected"]).default("dry_run"),
+  config: z.record(z.string(), z.unknown()).default({}),
 });
 
 export const BotConfigPatchSchema = z.object({

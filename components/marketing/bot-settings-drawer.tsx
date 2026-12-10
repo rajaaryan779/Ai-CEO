@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bot, ShieldAlert, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
@@ -12,9 +13,11 @@ const PUBLIC_SET = new Set(["publish_article", "publish_social_post", "send_news
 
 export function BotSettingsDrawer({
   bot,
+  events = [],
   onClose,
 }: {
   bot: MergedMarketingBot | null;
+  events?: Array<{ id: string; type: string; payload: Record<string, unknown>; created_at: string }>;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -109,7 +112,41 @@ export function BotSettingsDrawer({
           </Button>
         </div>
 
-        <form onSubmit={handleSave} className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4 text-sm">
+        <Tabs defaultValue="config" className="flex flex-1 flex-col overflow-hidden">
+          <div className="border-b border-border px-5 py-2">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="config">Settings &amp; Credit Cap</TabsTrigger>
+              <TabsTrigger value="runs">Live Runs &amp; Activity</TabsTrigger>
+            </TabsList>
+          </div>
+
+          <TabsContent value="runs" className="flex-1 overflow-y-auto px-5 py-4 text-xs">
+            <p className="mb-3 text-muted-foreground">
+              Paperclip-style live execution trace for {bot.display_name} ({bot.task_counts.running} running, {bot.task_counts.queued} queued, {bot.task_counts.done} done).
+            </p>
+            {events.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
+                No recent runs logged yet.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {events.slice(0, 15).map((ev) => (
+                  <div key={ev.id} className="rounded-lg border border-border bg-background/70 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <Badge variant="outline" className="font-mono text-[10px]">{ev.type}</Badge>
+                      <span className="text-[10px] text-muted-foreground">{new Date(ev.created_at).toLocaleString()}</span>
+                    </div>
+                    <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] text-muted-foreground">
+                      {JSON.stringify(ev.payload).slice(0, 240)}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="config" className="flex-1 overflow-hidden">
+        <form onSubmit={handleSave} className="flex h-full flex-col gap-5 overflow-y-auto px-5 py-4 text-sm">
           <div className="flex items-center justify-between rounded-lg border border-border bg-background/70 px-3 py-2.5">
             <div>
               <p className="font-medium">Bot Active</p>
@@ -321,6 +358,8 @@ export function BotSettingsDrawer({
             </Button>
           </div>
         </form>
+          </TabsContent>
+        </Tabs>
       </aside>
     </div>
   );
