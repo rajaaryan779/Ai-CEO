@@ -5,7 +5,7 @@ import { discoverModels } from "@/lib/marketing/model-discovery";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 
 const DiscoverSchema = z.object({
-  provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "custom"]).default("anthropic"),
+  provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
   api_key: z.string().trim().max(500).optional(),
   endpoint_url: z.string().trim().max(500).optional(),
   custom_headers: z.record(z.string(), z.string()).optional(),

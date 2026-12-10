@@ -6,7 +6,7 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 
 const SecretUpsertSchema = z.object({
-  provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "custom"]).default("anthropic"),
+  provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
   api_key: z.string().trim().min(8, "API key must be at least 8 characters").max(500),
   endpoint_url: z.string().trim().max(500).optional(),
 });

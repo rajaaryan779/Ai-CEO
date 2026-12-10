@@ -28,8 +28,37 @@ import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
 const PUBLIC_SET = new Set(["publish_article", "publish_social_post", "send_newsletter", "reply_in_community"]);
 
-type AdapterType = "claude_local" | "anthropic_api" | "openai_api" | "openrouter" | "gemini_api" | "custom_http";
-type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "custom";
+type AdapterType =
+  | "claude_local"
+  | "anthropic_api"
+  | "openai_api"
+  | "openrouter"
+  | "gemini_api"
+  | "nvidia_api"
+  | "deepseek_api"
+  | "custom_http";
+type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "nvidia" | "deepseek" | "custom";
+
+const ADAPTER_TO_PROVIDER: Record<AdapterType, SecretProvider> = {
+  claude_local: "anthropic",
+  anthropic_api: "anthropic",
+  openai_api: "openai",
+  openrouter: "openrouter",
+  gemini_api: "gemini",
+  nvidia_api: "nvidia",
+  deepseek_api: "deepseek",
+  custom_http: "custom",
+};
+
+const PROVIDER_TO_ADAPTER: Record<SecretProvider, AdapterType> = {
+  anthropic: "anthropic_api",
+  openai: "openai_api",
+  openrouter: "openrouter",
+  gemini: "gemini_api",
+  nvidia: "nvidia_api",
+  deepseek: "deepseek_api",
+  custom: "custom_http",
+};
 
 type EnvRow = { key: string; value: string };
 
@@ -448,15 +477,21 @@ export function AgentDetailPage({
                 <span className="text-xs text-muted-foreground">Adapter Type</span>
                 <select
                   value={adapterType}
-                  onChange={(e) => setAdapterType(e.target.value as AdapterType)}
+                  onChange={(e) => {
+                    const next = e.target.value as AdapterType;
+                    setAdapterType(next);
+                    setSecretProvider(ADAPTER_TO_PROVIDER[next]);
+                  }}
                   className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
                 >
                   <option value="claude_local">Claude Code Local (claude_local)</option>
-                  <option value="anthropic_api">Anthropic Messages API</option>
-                  <option value="openai_api">OpenAI Responses API</option>
-                  <option value="openrouter">OpenRouter Gateway</option>
+                  <option value="anthropic_api">Claude (Anthropic API)</option>
+                  <option value="openai_api">OpenAI API</option>
                   <option value="gemini_api">Google Gemini API</option>
-                  <option value="custom_http">Custom HTTP Agent</option>
+                  <option value="nvidia_api">NVIDIA NIM API</option>
+                  <option value="deepseek_api">DeepSeek API</option>
+                  <option value="openrouter">OpenRouter Gateway</option>
+                  <option value="custom_http">Custom Endpoint (OpenAI-Compatible)</option>
                 </select>
               </label>
               <label className="flex flex-col gap-1">
@@ -522,6 +557,8 @@ export function AgentDetailPage({
                   ))}
                 </select>
                 <input
+                  name="bot-model-id"
+                  autoComplete="off"
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
                   placeholder="Or type exact model ID (e.g. gpt-4.1)"
@@ -569,14 +606,16 @@ export function AgentDetailPage({
                     onChange={(e) => {
                       const next = e.target.value as SecretProvider;
                       setSecretProvider(next);
-                      if (next === "custom") setAdapterType("custom_http");
+                      setAdapterType(PROVIDER_TO_ADAPTER[next]);
                     }}
                     className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs outline-none focus:border-primary"
                   >
-                    <option value="anthropic">Anthropic</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="openrouter">OpenRouter</option>
+                    <option value="nvidia">NVIDIA NIM</option>
                     <option value="gemini">Gemini</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Claude (Anthropic)</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="openrouter">OpenRouter</option>
                     <option value="custom">Custom Endpoint</option>
                   </select>
                   <input

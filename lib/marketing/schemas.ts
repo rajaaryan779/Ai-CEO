@@ -42,7 +42,9 @@ export const BotConfigPatchSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
   reports_to: z.string().trim().min(1).max(60).optional(),
   role_summary: z.string().trim().min(1).max(300).optional(),
-  adapter_type: z.enum(["claude_local", "anthropic_api", "openai_api", "openrouter", "gemini_api", "custom_http"]).optional(),
+  adapter_type: z
+    .enum(["claude_local", "anthropic_api", "openai_api", "openrouter", "gemini_api", "nvidia_api", "deepseek_api", "custom_http"])
+    .optional(),
   model_tier: z.enum(["haiku", "sonnet", "opus"]).optional(),
   model_id: z.string().trim().max(160).nullable().optional(),
   endpoint_url: z.string().trim().max(500).nullable().optional(),

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "custom";
+export type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "nvidia" | "deepseek" | "custom";
 
 export type DiscoveredModel = {
   id: string;
@@ -43,6 +43,15 @@ export const FALLBACK_MODELS: Record<SecretProvider, DiscoveredModel[]> = {
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
     { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
   ],
+  nvidia: [
+    { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B Instruct" },
+    { id: "deepseek-ai/deepseek-r1", label: "DeepSeek R1" },
+    { id: "nvidia/llama-3.1-nemotron-70b-instruct", label: "Llama 3.1 Nemotron 70B" },
+  ],
+  deepseek: [
+    { id: "deepseek-chat", label: "DeepSeek Chat (V3)" },
+    { id: "deepseek-reasoner", label: "DeepSeek Reasoner (R1)" },
+  ],
   custom: [],
 };
 
@@ -51,6 +60,8 @@ const DEFAULT_BASE_URLS: Record<SecretProvider, string> = {
   openai: "https://api.openai.com",
   openrouter: "https://openrouter.ai/api/v1",
   gemini: "https://generativelanguage.googleapis.com",
+  nvidia: "https://integrate.api.nvidia.com/v1",
+  deepseek: "https://api.deepseek.com",
   custom: "",
 };
 
@@ -93,14 +104,17 @@ export function dedupeModels(models: DiscoveredModel[]): DiscoveredModel[] {
 }
 
 export function buildDiscoveryUrls(provider: SecretProvider, baseUrl: string, apiKey: string): string[] {
-  const clean = baseUrl.replace(/\/+$/, "");
+  // Strip common inference suffixes so pasting .../v1/chat/completions or .../messages still resolves /models
+  const clean = baseUrl
+    .replace(/\/+$/, "")
+    .replace(/\/(chat\/completions|completions|responses|messages)$/i, "");
   if (provider === "gemini") {
     return [`${clean}/v1beta/models?key=${encodeURIComponent(apiKey)}`];
   }
-  if (provider === "openrouter") {
-    return clean.endsWith("/models") ? [clean] : [`${clean}/models`];
+  if (provider === "openrouter" || provider === "nvidia") {
+    return clean.endsWith("/models") ? [clean] : clean.endsWith("/v1") ? [`${clean}/models`] : [`${clean}/v1/models`];
   }
-  if (provider === "anthropic" || provider === "openai") {
+  if (provider === "anthropic" || provider === "openai" || provider === "deepseek") {
     return clean.endsWith("/models") ? [clean] : clean.endsWith("/v1") ? [`${clean}/models`] : [`${clean}/v1/models`];
   }
   // Custom OpenAI-compatible endpoints (vLLM, Ollama, LiteLLM, LM Studio, etc.)
