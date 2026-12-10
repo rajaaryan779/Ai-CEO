@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Globe, KeyRound, Megaphone, Plug, Share2, X } from "lucide-react";
@@ -35,6 +35,7 @@ const PLATFORM_CATALOG: Array<{
   { platform: "wordpress", name: "WordPress (REST + MCP)", category: "cms", hint: "Application Password or WordPress MCP Adapter", source: "lib/connectors/wordpress.ts" },
   { platform: "blogspot", name: "Blogspot / Google Blogger", category: "cms", hint: "Blogger API v3 (OAuth2 blogId)", source: "Google Blogger v3" },
   { platform: "custom_webhook", name: "Custom Website Webhook", category: "cms", hint: "HMAC-SHA256 signed POST for any custom site", source: "Signed Webhook" },
+  { platform: "custom_llm_endpoint", name: "Custom LLM / Model Endpoint", category: "rag_mcp", hint: "Endpoint URL + API key with automatic model discovery", source: "OpenAI-Compatible" },
   { platform: "meta_ads", name: "Meta Ads Manager + CAPI", category: "paid_ads", hint: "Free direct Graph API + CAPI (separate ad cap)", source: "oliverames/meta-mcp-server (MIT)" },
   { platform: "ga4", name: "Google Analytics (GA4)", category: "analytics", hint: "GA4 Data API v1 + Measurement Protocol", source: "Google Analytics v1" },
   { platform: "gsc", name: "Google Search Console + CrUX", category: "analytics", hint: "Rankings, decay alerts & Core Web Vitals", source: "Google Search Console" },
@@ -52,6 +53,8 @@ export function ConnectorsTab({
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState<"live" | "dry_run" | "disconnect" | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [endpointModels, setEndpointModels] = useState<Array<{ id: string; label: string }>>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   const byPlatform = new Map(connections.map((c) => [c.platform, c]));
 
@@ -69,7 +72,54 @@ export function ConnectorsTab({
     setAccountLabel(existing?.account_label ?? "");
     setFieldValues(initial);
     setFeedback(null);
+    setEndpointModels([]);
   }
+
+  async function fetchCustomEndpointModels(urlOverride?: string, keyOverride?: string) {
+    const endpoint_url = (urlOverride ?? fieldValues.endpoint_url ?? "").trim();
+    const api_key = (keyOverride ?? fieldValues.api_key ?? "").trim();
+    if (!endpoint_url) return;
+    setFetchingModels(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/marketing/models/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "custom", endpoint_url, api_key, force_refresh: true }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        models?: Array<{ id: string; label: string }>;
+        error?: string;
+      };
+      const models = Array.isArray(json.models) ? json.models : [];
+      setEndpointModels(models);
+      if (models.length > 0 && !fieldValues.default_model) {
+        setFieldValues((prev) => ({ ...prev, default_model: models[0].id }));
+      }
+      if (json.ok && models.length > 0) {
+        setFeedback({ kind: "ok", text: `Fetched ${models.length} models from endpoint.` });
+      } else if (json.error) {
+        setFeedback({ kind: "err", text: json.error });
+      }
+    } catch {
+      setFeedback({ kind: "err", text: "Failed to fetch models from custom endpoint." });
+    } finally {
+      setFetchingModels(false);
+    }
+  }
+
+  useEffect(() => {
+    if (modalPlatform?.platform !== "custom_llm_endpoint") return;
+    const ep = (fieldValues.endpoint_url ?? "").trim();
+    const key = (fieldValues.api_key ?? "").trim();
+    if (!ep.startsWith("http") || ep.length < 11 || key.length < 4) return;
+    const timer = setTimeout(() => {
+      void fetchCustomEndpointModels(ep, key);
+    }, 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalPlatform?.platform, fieldValues.endpoint_url, fieldValues.api_key]);
 
   function closeModal() {
     setModalPlatform(null);
@@ -285,6 +335,41 @@ export function ConnectorsTab({
                   )}
                 </div>
               ))}
+
+              {modalPlatform.platform === "custom_llm_endpoint" && (
+                <div className="rounded-lg border border-border bg-background/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Available Models from Endpoint
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={fetchingModels || !(fieldValues.endpoint_url ?? "").trim()}
+                      onClick={() => void fetchCustomEndpointModels()}
+                      className="h-7 text-xs"
+                    >
+                      {fetchingModels ? "Fetching..." : "Fetch Models"}
+                    </Button>
+                  </div>
+                  {endpointModels.length > 0 && (
+                    <select
+                      value={fieldValues.default_model ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((prev) => ({ ...prev, default_model: e.target.value }))
+                      }
+                      className="mt-2 w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                    >
+                      {endpointModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label !== m.id ? `${m.label} (${m.id})` : m.id}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
 
               {feedback && (
                 <div

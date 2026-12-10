@@ -3,10 +3,12 @@ import { z } from "zod";
 import { getServiceSupabase } from "@/lib/supabase/admin";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { discoverModels } from "@/lib/marketing/model-discovery";
 
 const SecretUpsertSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "custom"]).default("anthropic"),
   api_key: z.string().trim().min(8, "API key must be at least 8 characters").max(500),
+  endpoint_url: z.string().trim().max(500).optional(),
 });
 
 function maskApiKey(raw: string): string {
@@ -41,6 +43,7 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
   }
 
   const api_key_masked = maskApiKey(parsed.data.api_key);
+  const endpoint_url = parsed.data.endpoint_url?.trim() || null;
   const { error } = await svc.from("bot_secrets").upsert(
     {
       business_id: business.id,
@@ -48,6 +51,7 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
       provider: parsed.data.provider,
       api_key_masked,
       api_key_secret: parsed.data.api_key,
+      endpoint_url,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "business_id,bot_id" },
@@ -55,9 +59,18 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  const discovery = await discoverModels({
+    provider: parsed.data.provider,
+    apiKey: parsed.data.api_key,
+    endpointUrl: endpoint_url ?? undefined,
+    forceRefresh: true,
+  });
+
   return NextResponse.json({
     provider: parsed.data.provider,
     api_key_masked,
+    endpoint_url,
+    discovery,
   });
 }
 

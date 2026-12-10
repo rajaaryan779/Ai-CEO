@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -15,6 +15,7 @@ import {
   GitBranch,
   KeyRound,
   Plus,
+  RefreshCw,
   Save,
   ShieldAlert,
   Trash2,
@@ -57,6 +58,12 @@ export function AgentDetailPage({
   // Adapter & Model
   const [adapterType, setAdapterType] = useState<AdapterType>((bot.adapter_type as AdapterType) || "claude_local");
   const [modelTier, setModelTier] = useState<BotModelTier>(bot.model_tier);
+  const [modelId, setModelId] = useState<string>(bot.model_id ?? "");
+  const [endpointUrl, setEndpointUrl] = useState<string>(bot.endpoint_url ?? bot.api_endpoint_url ?? "");
+  const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; label: string; context_window?: number }>>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverSource, setDiscoverSource] = useState<"live" | "cache" | "fallback" | null>(null);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
 
   // Separate Per-Agent API Key (stored in bot_secrets via service role)
   const [secretProvider, setSecretProvider] = useState<SecretProvider>(
@@ -114,6 +121,69 @@ export function AgentDetailPage({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
+  async function runModelDiscovery(opts?: {
+    provider?: SecretProvider;
+    apiKey?: string;
+    endpoint?: string;
+    forceRefresh?: boolean;
+  }) {
+    const prov = opts?.provider ?? secretProvider;
+    const ep = opts?.endpoint ?? endpointUrl;
+    const key = opts?.apiKey ?? newApiKey;
+    if (prov === "custom" && !ep.trim()) {
+      setDiscoveredModels([]);
+      setDiscoverSource(null);
+      return;
+    }
+    setDiscoverLoading(true);
+    setDiscoverError(null);
+    try {
+      const res = await fetch("/api/marketing/models/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: prov,
+          api_key: key.trim() || undefined,
+          endpoint_url: ep.trim() || undefined,
+          bot_id: bot.id,
+          force_refresh: opts?.forceRefresh ?? false,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        source?: "live" | "cache" | "fallback";
+        models?: Array<{ id: string; label: string; context_window?: number }>;
+        error?: string;
+      };
+      if (Array.isArray(json.models)) {
+        setDiscoveredModels(json.models);
+        if (!modelId && json.models.length > 0) {
+          setModelId(json.models[0].id);
+        }
+      }
+      setDiscoverSource(json.source ?? null);
+      if (json.ok === false && json.error) {
+        setDiscoverError(json.error);
+      }
+    } catch {
+      setDiscoverError("Failed to fetch models");
+    } finally {
+      setDiscoverLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (newApiKey.trim().length >= 8 || (secretProvider === "custom" && endpointUrl.trim().length > 8)) {
+        void runModelDiscovery();
+      } else if (maskedKey) {
+        void runModelDiscovery();
+      }
+    }, 450);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secretProvider, newApiKey, endpointUrl]);
+
   async function handleSaveAll(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -140,6 +210,8 @@ export function AgentDetailPage({
         role_summary: roleSummary,
         adapter_type: adapterType,
         model_tier: modelTier,
+        model_id: modelId.trim() || null,
+        endpoint_url: endpointUrl.trim() || null,
         enabled,
         daily_budget_usd: Number(dailyBudget) || 0,
         credit_cap_usd: Number(creditCap) || 0,
@@ -185,6 +257,7 @@ export function AgentDetailPage({
       body: JSON.stringify({
         provider: secretProvider,
         api_key: newApiKey.trim(),
+        endpoint_url: endpointUrl.trim() || undefined,
       }),
     });
     const json = await res.json().catch(() => ({}));
@@ -195,6 +268,18 @@ export function AgentDetailPage({
     }
     setMaskedKey(json.api_key_masked ?? null);
     setNewApiKey("");
+    if (json.discovery?.models && Array.isArray(json.discovery.models)) {
+      setDiscoveredModels(json.discovery.models);
+      setDiscoverSource(json.discovery.source ?? "live");
+      if (!modelId && json.discovery.models.length > 0) {
+        setModelId(json.discovery.models[0].id);
+      }
+      if (json.discovery.ok === false && json.discovery.error) {
+        setDiscoverError(json.discovery.error);
+      } else {
+        setDiscoverError(null);
+      }
+    }
     setSecretMessage("Per-agent API key encrypted & saved server-side.");
     router.refresh();
   }
@@ -375,7 +460,7 @@ export function AgentDetailPage({
                 </select>
               </label>
               <label className="flex flex-col gap-1">
-                <span className="text-xs text-muted-foreground">Model Tier</span>
+                <span className="text-xs text-muted-foreground">Model Tier (Fallback)</span>
                 <select
                   value={modelTier}
                   onChange={(e) => setModelTier(e.target.value as BotModelTier)}
@@ -386,6 +471,64 @@ export function AgentDetailPage({
                   <option value="opus">Opus (Deep Strategy)</option>
                 </select>
               </label>
+            </div>
+
+            {/* Discovered Model Selector */}
+            <div className="mt-4 rounded-lg border border-border bg-background/50 p-3">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Active Model ID
+                  </span>
+                  {discoverSource && (
+                    <Badge variant="outline" className="text-[10px]">
+                      {discoverSource === "live"
+                        ? `${discoveredModels.length} live models`
+                        : discoverSource === "cache"
+                          ? `${discoveredModels.length} cached models`
+                          : "fallback list"}
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={discoverLoading}
+                  onClick={() => void runModelDiscovery({ forceRefresh: true })}
+                  className="h-7 gap-1 text-xs"
+                >
+                  <RefreshCw className={`size-3 ${discoverLoading ? "animate-spin" : ""}`} />
+                  {discoverLoading ? "Fetching..." : "Fetch Models"}
+                </Button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <select
+                  value={discoveredModels.some((m) => m.id === modelId) ? modelId : ""}
+                  onChange={(e) => {
+                    if (e.target.value) setModelId(e.target.value);
+                  }}
+                  className="rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                >
+                  <option value="">
+                    {discoveredModels.length > 0
+                      ? "Select a fetched model..."
+                      : "Enter API key or endpoint to fetch models"}
+                  </option>
+                  {discoveredModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label !== m.id ? `${m.label} (${m.id})` : m.id}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={modelId}
+                  onChange={(e) => setModelId(e.target.value)}
+                  placeholder="Or type exact model ID (e.g. gpt-4.1)"
+                  className="rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                />
+              </div>
+              {discoverError && <p className="mt-1.5 text-[11px] text-amber-400">{discoverError}</p>}
             </div>
 
             {/* Separate Per-Agent API Key */}
@@ -410,47 +553,62 @@ export function AgentDetailPage({
                 returned unmasked to the browser.
               </p>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <select
-                  value={secretProvider}
-                  onChange={(e) => setSecretProvider(e.target.value as SecretProvider)}
-                  className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs outline-none focus:border-primary"
-                >
-                  <option value="anthropic">Anthropic</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="openrouter">OpenRouter</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="custom">Custom</option>
-                </select>
-                <input
-                  type="password"
-                  value={newApiKey}
-                  onChange={(e) => setNewApiKey(e.target.value)}
-                  placeholder="Paste new per-agent API key (sk-...)"
-                  autoComplete="off"
-                  className="min-w-[220px] flex-1 rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={secretSaving || newApiKey.trim().length < 8}
-                  onClick={handleSaveSecret}
-                >
-                  {secretSaving ? "Saving..." : "Save Key"}
-                </Button>
-                {maskedKey && (
+              <div className="mt-3 flex flex-col gap-2">
+                {(secretProvider === "custom" || adapterType === "custom_http") && (
+                  <input
+                    type="url"
+                    value={endpointUrl}
+                    onChange={(e) => setEndpointUrl(e.target.value)}
+                    placeholder="Custom Endpoint URL (e.g. https://api.your-llm.com/v1 or http://localhost:11434/v1)"
+                    className="w-full rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                  />
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={secretProvider}
+                    onChange={(e) => {
+                      const next = e.target.value as SecretProvider;
+                      setSecretProvider(next);
+                      if (next === "custom") setAdapterType("custom_http");
+                    }}
+                    className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+                  >
+                    <option value="anthropic">Anthropic</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="custom">Custom Endpoint</option>
+                  </select>
+                  <input
+                    type="password"
+                    value={newApiKey}
+                    onChange={(e) => setNewApiKey(e.target.value)}
+                    placeholder="Paste API key — models auto-fetch automatically"
+                    autoComplete="off"
+                    className="min-w-[220px] flex-1 rounded-lg border border-border bg-card px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+                  />
                   <Button
                     type="button"
                     size="sm"
-                    variant="ghost"
-                    disabled={secretSaving}
-                    onClick={handleDeleteSecret}
-                    className="text-destructive hover:text-destructive"
+                    variant="secondary"
+                    disabled={secretSaving || newApiKey.trim().length < 8}
+                    onClick={handleSaveSecret}
                   >
-                    <Trash2 className="size-3.5" />
+                    {secretSaving ? "Saving..." : "Save Key"}
                   </Button>
-                )}
+                  {maskedKey && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={secretSaving}
+                      onClick={handleDeleteSecret}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
               </div>
               {secretMessage && <p className="mt-2 text-xs text-emerald-400">{secretMessage}</p>}
               {secretError && <p className="mt-2 text-xs text-destructive">{secretError}</p>}

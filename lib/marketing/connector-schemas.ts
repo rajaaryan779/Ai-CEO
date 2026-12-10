@@ -143,6 +143,16 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
       { key: "hmac_secret", label: "HMAC-SHA256 Signing Secret", type: "password", required: true, secret: true, placeholder: "whsec_..." },
     ],
   },
+  custom_llm_endpoint: {
+    platform: "custom_llm_endpoint",
+    supportsLiveTest: true,
+    testDescription: "Connects to any OpenAI-compatible endpoint (/v1/models) and fetches available models.",
+    fields: [
+      { key: "endpoint_url", label: "Endpoint URL", type: "url", required: true, placeholder: "https://api.example.com/v1" },
+      { key: "api_key", label: "API Key", type: "password", required: true, secret: true, placeholder: "sk-..." },
+      { key: "default_model", label: "Selected Model ID", type: "text", required: false, placeholder: "Auto-fetched from endpoint" },
+    ],
+  },
   meta_ads: {
     platform: "meta_ads",
     supportsLiveTest: true,

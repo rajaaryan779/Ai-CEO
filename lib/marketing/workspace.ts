@@ -20,6 +20,9 @@ export type MergedMarketingBot = MarketingBotDef & {
   role_summary: string;
   adapter_type: string;
   model_tier: BotModelTier;
+  model_id: string | null;
+  endpoint_url: string | null;
+  custom_headers: Record<string, string>;
   enabled: boolean;
   daily_budget_usd: number;
   credit_cap_usd: number | null;
@@ -38,6 +41,7 @@ export type MergedMarketingBot = MarketingBotDef & {
   env_vars: Record<string, string>;
   api_provider: string | null;
   api_key_masked: string | null;
+  api_endpoint_url: string | null;
   system_prompt_override: string | null;
   allowed_tools: string[];
   approval_tools: string[];
@@ -69,19 +73,20 @@ export async function getPrimaryBusiness() {
   return data;
 }
 
-async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { provider: string; api_key_masked: string }>> {
-  const map = new Map<string, { provider: string; api_key_masked: string }>();
+async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>> {
+  const map = new Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>();
   try {
     const svc = getServiceSupabase();
     const { data, error } = await svc
       .from("bot_secrets")
-      .select("bot_id, provider, api_key_masked")
+      .select("bot_id, provider, api_key_masked, endpoint_url")
       .eq("business_id", businessId);
     if (!error && data) {
       for (const row of data) {
         map.set(row.bot_id as string, {
           provider: (row.provider as string) ?? "anthropic",
           api_key_masked: row.api_key_masked as string,
+          endpoint_url: (row.endpoint_url as string | null) ?? null,
         });
       }
     }
@@ -224,6 +229,9 @@ export async function getMarketingWorkspaceData() {
         role_summary: (c?.role_summary as string) ?? def.roleSummary,
         adapter_type: (c?.adapter_type as string) ?? "claude_local",
         model_tier: ((c?.model_tier as BotModelTier) ?? def.defaultModelTier),
+        model_id: (c?.model_id as string | null) ?? null,
+        endpoint_url: (c?.endpoint_url as string | null) ?? null,
+        custom_headers: ((c?.custom_headers as Record<string, string>) ?? {}),
         enabled,
         daily_budget_usd: c ? Number(c.daily_budget_usd) : def.defaultDailyBudgetUsd,
         credit_cap_usd: policy ? policy.amount_cents / 100 : null,
@@ -242,6 +250,7 @@ export async function getMarketingWorkspaceData() {
         env_vars: ((c?.env_vars as Record<string, string>) ?? {}),
         api_provider: secret?.provider ?? null,
         api_key_masked: secret?.api_key_masked ?? null,
+        api_endpoint_url: secret?.endpoint_url ?? null,
         system_prompt_override: (c?.system_prompt_override as string | null) ?? null,
         allowed_tools: (c?.allowed_tools as string[]) ?? def.defaultTools,
         approval_tools: (c?.approval_tools as string[]) ?? [],

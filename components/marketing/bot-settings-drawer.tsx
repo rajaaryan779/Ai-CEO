@@ -24,6 +24,7 @@ export function BotSettingsDrawer({
   const [displayName, setDisplayName] = useState(bot?.display_name ?? "");
   const [roleSummary, setRoleSummary] = useState(bot?.role_summary ?? "");
   const [modelTier, setModelTier] = useState<BotModelTier>(bot?.model_tier ?? "sonnet");
+  const [modelId, setModelId] = useState<string>(bot?.model_id ?? "");
   const [enabled, setEnabled] = useState(bot?.enabled ?? true);
   const [dailyBudget, setDailyBudget] = useState(String(bot?.daily_budget_usd ?? 1.5));
   const [creditCap, setCreditCap] = useState(bot?.credit_cap_usd !== null && bot?.credit_cap_usd !== undefined ? String(bot.credit_cap_usd) : "5");
@@ -64,6 +65,7 @@ export function BotSettingsDrawer({
         display_name: displayName,
         role_summary: roleSummary,
         model_tier: modelTier,
+        model_id: modelId.trim() || null,
         enabled,
         daily_budget_usd: Number(dailyBudget) || 0,
         credit_cap_usd: Number(creditCap) || 0,
@@ -182,6 +184,16 @@ export function BotSettingsDrawer({
               </select>
             </label>
           </div>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">Active Model ID (optional override)</span>
+            <input
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+              placeholder="e.g. claude-sonnet-4-6 or gpt-4.1 (configured in full window)"
+              className="rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
+            />
+          </label>
 
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Role Summary</span>

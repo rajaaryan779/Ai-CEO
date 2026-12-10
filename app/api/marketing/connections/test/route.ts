@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
+import { discoverModels } from "@/lib/marketing/model-discovery";
 import {
   isMaskedSecretPlaceholder,
   maskConfigSecrets,
@@ -100,6 +101,22 @@ async function verifyLivePlatform(platform: string, cfg: Record<string, string>)
       ok: true,
       detail: `Resend API key verified (${count} domain${count === 1 ? "" : "s"})`,
       accountHint: cfg.from_email,
+    };
+  }
+
+  if (platform === "custom_llm_endpoint") {
+    const res = await discoverModels({
+      provider: "custom",
+      apiKey: cfg.api_key ?? "",
+      endpointUrl: cfg.endpoint_url ?? "",
+      forceRefresh: true,
+    });
+    if (!res.ok) {
+      return { ok: false, detail: res.error ?? "Custom LLM endpoint failed model discovery" };
+    }
+    return {
+      ok: true,
+      detail: `Verified custom LLM endpoint — discovered ${res.models.length} model(s).`,
     };
   }
 
