@@ -81,10 +81,10 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
   },
   youtube: {
     platform: "youtube",
-    supportsLiveTest: false,
-    testDescription: "Validates YouTube OAuth 2.0 credentials (channel ID, client ID/secret, refresh token).",
+    supportsLiveTest: true,
+    testDescription: "Verifies YouTube OAuth 2.0 credentials and fetches all connected YouTube channels.",
     fields: [
-      { key: "channel_id", label: "YouTube Channel ID", type: "text", required: true, placeholder: "UC..." },
+      { key: "channel_id", label: "Default YouTube Channel ID (auto-filled on fetch)", type: "text", required: false, placeholder: "UC... (auto-populated)" },
       { key: "client_id", label: "Google OAuth Client ID", type: "text", required: true, placeholder: "12345.apps.googleusercontent.com" },
       { key: "client_secret", label: "Google OAuth Client Secret", type: "password", required: true, secret: true, placeholder: "GOCSPX-..." },
       { key: "refresh_token", label: "OAuth Refresh Token", type: "password", required: true, secret: true, placeholder: "1//0..." },

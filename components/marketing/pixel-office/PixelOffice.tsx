@@ -69,6 +69,11 @@ export function PixelOffice({
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -334,67 +339,69 @@ export function PixelOffice({
         aria-label="Retro Pixel-Art Marketing Department Office"
       />
 
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <button
-          type="button"
-          ref={(n) => {
-            overlayRefs.current["__ceo"] = n;
-          }}
-          onClick={() => onOpenAgent("__ceo")}
-          style={{ opacity: 0 }}
-          className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-red-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-red-400"
-        >
-          <span className="size-1.5 shrink-0 rounded-full bg-red-500" />
-          <span className="whitespace-nowrap text-[10px] font-bold text-red-400">AI CEO</span>
-        </button>
+      {mounted && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          <button
+            type="button"
+            ref={(n) => {
+              overlayRefs.current["__ceo"] = n;
+            }}
+            onClick={() => onOpenAgent("__ceo")}
+            style={{ opacity: 0 }}
+            className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-red-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-red-400"
+          >
+            <span className="size-1.5 shrink-0 rounded-full bg-red-500" />
+            <span className="whitespace-nowrap text-[10px] font-bold text-red-400">AI CEO</span>
+          </button>
 
-        <button
-          type="button"
-          ref={(n) => {
-            overlayRefs.current["__marketing_head"] = n;
-          }}
-          onClick={() => onOpenAgent("__marketing_head")}
-          style={{ opacity: 0 }}
-          className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-amber-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-amber-400"
-        >
-          <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
-          <span className="whitespace-nowrap text-[10px] font-bold text-amber-300">Mktg Head</span>
-        </button>
+          <button
+            type="button"
+            ref={(n) => {
+              overlayRefs.current["__marketing_head"] = n;
+            }}
+            onClick={() => onOpenAgent("__marketing_head")}
+            style={{ opacity: 0 }}
+            className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-amber-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-amber-400"
+          >
+            <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
+            <span className="whitespace-nowrap text-[10px] font-bold text-amber-300">Mktg Head</span>
+          </button>
 
-        {bots.map((bot) => {
-          const st = STATUS_META[bot.status] ?? STATUS_META.idle;
-          const isHovered = hoveredId === bot.id;
-          const showDetail = isHovered || bot.status === "working" || bot.status === "awaiting";
-          const tag = bot.status === "awaiting" ? "Approve!" : BUBBLE_TAG[bot.id] ?? bot.title;
-          const label = showDetail ? bot.display_name : SHORT_LABEL[bot.id] ?? bot.display_name;
-          return (
-            <button
-              key={bot.id}
-              type="button"
-              ref={(n) => {
-                overlayRefs.current[bot.id] = n;
-              }}
-              onClick={() => onOpenAgent(bot.id)}
-              style={{ opacity: 0 }}
-              className={`pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded border px-1.5 py-0.5 shadow backdrop-blur-xs transition-colors ${
-                isHovered
-                  ? "z-20 border-primary bg-zinc-950/95 ring-1 ring-primary/40"
-                  : bot.status === "awaiting"
-                    ? "z-10 border-amber-500/80 bg-zinc-950/90"
-                    : "border-zinc-700/80 bg-zinc-950/85 hover:border-primary/70"
-              }`}
-            >
-              <span className="flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-zinc-100">
-                <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: st.dot }} />
-                {label}
-              </span>
-              {showDetail && (
-                <span className="whitespace-nowrap text-[9px] text-zinc-400">{tag}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+          {bots.map((bot) => {
+            const st = STATUS_META[bot.status] ?? STATUS_META.idle;
+            const isHovered = hoveredId === bot.id;
+            const showDetail = isHovered || bot.status === "working" || bot.status === "awaiting";
+            const tag = bot.status === "awaiting" ? "Approve!" : BUBBLE_TAG[bot.id] ?? bot.title;
+            const label = showDetail ? bot.display_name : SHORT_LABEL[bot.id] ?? bot.display_name;
+            return (
+              <button
+                key={bot.id}
+                type="button"
+                ref={(n) => {
+                  overlayRefs.current[bot.id] = n;
+                }}
+                onClick={() => onOpenAgent(bot.id)}
+                style={{ opacity: 0 }}
+                className={`pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded border px-1.5 py-0.5 shadow backdrop-blur-xs transition-colors ${
+                  isHovered
+                    ? "z-20 border-primary bg-zinc-950/95 ring-1 ring-primary/40"
+                    : bot.status === "awaiting"
+                      ? "z-10 border-amber-500/80 bg-zinc-950/90"
+                      : "border-zinc-700/80 bg-zinc-950/85 hover:border-primary/70"
+                }`}
+              >
+                <span className="flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-zinc-100">
+                  <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: st.dot }} />
+                  {label}
+                </span>
+                {showDetail && (
+                  <span className="whitespace-nowrap text-[9px] text-zinc-400">{tag}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

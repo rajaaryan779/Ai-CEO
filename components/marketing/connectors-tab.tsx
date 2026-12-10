@@ -55,6 +55,10 @@ export function ConnectorsTab({
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [endpointModels, setEndpointModels] = useState<Array<{ id: string; label: string }>>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
+  const [discoveredChannels, setDiscoveredChannels] = useState<Array<{ id: string; title: string; handle?: string; subscribers?: string }>>([]);
+  const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([]);
+  const [allowAgentChannelPick, setAllowAgentChannelPick] = useState(true);
+  const [fetchingChannels, setFetchingChannels] = useState(false);
 
   const byPlatform = new Map(connections.map((c) => [c.platform, c]));
 
@@ -73,6 +77,61 @@ export function ConnectorsTab({
     setFieldValues(initial);
     setFeedback(null);
     setEndpointModels([]);
+    const savedChannels = Array.isArray(existing?.config?.available_channels)
+      ? (existing.config.available_channels as Array<{ id: string; title: string; handle?: string; subscribers?: string }>)
+      : [];
+    const savedSelected = Array.isArray(existing?.config?.selected_channel_ids)
+      ? (existing.config.selected_channel_ids as string[])
+      : [];
+    setDiscoveredChannels(savedChannels);
+    setSelectedChannelIds(savedSelected);
+    setAllowAgentChannelPick(
+      typeof existing?.config?.allow_agent_channel_selection === "boolean"
+        ? existing.config.allow_agent_channel_selection
+        : true,
+    );
+  }
+
+  async function fetchPlatformChannels() {
+    if (!modalPlatform) return;
+    setFetchingChannels(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/marketing/connections/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platform: modalPlatform.platform, config: fieldValues }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        count?: number;
+        channels?: Array<{ id: string; title: string; handle?: string; subscribers?: string }>;
+        error?: string;
+      };
+      const channels = Array.isArray(json.channels) ? json.channels : [];
+      setDiscoveredChannels(channels);
+      if (json.ok) {
+        if (channels.length > 0) {
+          setSelectedChannelIds((prev) => (prev.length > 0 ? prev : channels.map((c) => c.id)));
+          const idKey =
+            modalPlatform.platform === "youtube"
+              ? "channel_id"
+              : modalPlatform.platform === "facebook"
+                ? "page_id"
+                : "ig_user_id";
+          if (!fieldValues[idKey]) {
+            setFieldValues((prev) => ({ ...prev, [idKey]: channels[0].id }));
+          }
+        }
+        setFeedback({ kind: "ok", text: `Found ${channels.length} connected channel(s).` });
+      } else if (json.error) {
+        setFeedback({ kind: "err", text: json.error });
+      }
+    } catch {
+      setFeedback({ kind: "err", text: "Failed to fetch connected channels." });
+    } finally {
+      setFetchingChannels(false);
+    }
   }
 
   async function fetchCustomEndpointModels(urlOverride?: string, keyOverride?: string) {
@@ -141,7 +200,18 @@ export function ConnectorsTab({
           category: modalPlatform.category,
           account_label: accountLabel.trim() || modalPlatform.name,
           mode,
-          config: fieldValues,
+          config: {
+            ...fieldValues,
+            ...(modalPlatform.platform === "youtube" ||
+            modalPlatform.platform === "facebook" ||
+            modalPlatform.platform === "instagram"
+              ? {
+                  selected_channel_ids: selectedChannelIds,
+                  available_channels: discoveredChannels,
+                  allow_agent_channel_selection: allowAgentChannelPick,
+                }
+              : {}),
+          },
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
@@ -335,6 +405,89 @@ export function ConnectorsTab({
                   )}
                 </div>
               ))}
+
+              {(modalPlatform.platform === "youtube" ||
+                modalPlatform.platform === "facebook" ||
+                modalPlatform.platform === "instagram") && (
+                <div className="rounded-lg border border-border bg-background/60 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Connected Channels ({discoveredChannels.length})
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={fetchingChannels}
+                      onClick={() => void fetchPlatformChannels()}
+                      className="h-7 text-xs"
+                    >
+                      {fetchingChannels ? "Fetching..." : "Fetch Connected Channels"}
+                    </Button>
+                  </div>
+
+                  {discoveredChannels.length > 0 && (
+                    <div className="mt-2 flex max-h-36 flex-col gap-1.5 overflow-y-auto">
+                      {discoveredChannels.map((ch) => {
+                        const checked = selectedChannelIds.includes(ch.id);
+                        const idKey =
+                          modalPlatform.platform === "youtube"
+                            ? "channel_id"
+                            : modalPlatform.platform === "facebook"
+                              ? "page_id"
+                              : "ig_user_id";
+                        const isPrimary = fieldValues[idKey] === ch.id;
+                        return (
+                          <div
+                            key={ch.id}
+                            className="flex items-center justify-between gap-2 rounded border border-border/70 bg-card px-2.5 py-1.5 text-xs"
+                          >
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedChannelIds((prev) =>
+                                    prev.includes(ch.id)
+                                      ? prev.filter((id) => id !== ch.id)
+                                      : [...prev, ch.id],
+                                  )
+                                }
+                                className="size-3.5 accent-primary"
+                              />
+                              <span className="truncate font-medium">{ch.title}</span>
+                              {ch.handle && (
+                                <span className="text-[10px] text-muted-foreground">{ch.handle}</span>
+                              )}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setFieldValues((prev) => ({ ...prev, [idKey]: ch.id }))}
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                                isPrimary
+                                  ? "bg-primary/20 font-semibold text-primary"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              {isPrimary ? "Default" : "Set Default"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <label className="mt-2.5 flex cursor-pointer items-center gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={allowAgentChannelPick}
+                      onChange={(e) => setAllowAgentChannelPick(e.target.checked)}
+                      className="size-3.5 accent-primary"
+                    />
+                    <span>Allow AI Agents to choose which connected channel to publish to</span>
+                  </label>
+                </div>
+              )}
 
               {modalPlatform.platform === "custom_llm_endpoint" && (
                 <div className="rounded-lg border border-border bg-background/60 p-3">

@@ -5,6 +5,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { discoverModels } from "@/lib/marketing/model-discovery";
+import { discoverPlatformChannels } from "@/lib/marketing/channel-discovery";
 import {
   isMaskedSecretPlaceholder,
   maskConfigSecrets,
@@ -47,6 +48,19 @@ async function verifyLivePlatform(platform: string, cfg: Record<string, string>)
       ok: true,
       detail: `Authenticated as ${body.name ?? body.slug ?? cfg.username}`,
       accountHint: body.name ?? cfg.site_url,
+    };
+  }
+
+  if (platform === "youtube") {
+    const res = await discoverPlatformChannels("youtube", cfg);
+    if (!res.ok) {
+      return { ok: false, detail: res.error ?? "YouTube verification failed" };
+    }
+    const first = res.channels[0];
+    return {
+      ok: true,
+      detail: `Verified YouTube OAuth — found ${res.count} connected channel(s).`,
+      accountHint: first?.title,
     };
   }
 
@@ -224,6 +238,19 @@ export async function POST(request: Request) {
   const nextStatus = mode === "live" ? "connected" : "dry_run";
   const finalLabel = account_label?.trim() || accountHint || platform;
 
+  const finalConfig: Record<string, unknown> = {
+    ...validation.normalized,
+    ...(Array.isArray(mergedConfig.selected_channel_ids)
+      ? { selected_channel_ids: mergedConfig.selected_channel_ids }
+      : {}),
+    ...(Array.isArray(mergedConfig.available_channels)
+      ? { available_channels: mergedConfig.available_channels }
+      : {}),
+    ...(typeof mergedConfig.allow_agent_channel_selection === "boolean"
+      ? { allow_agent_channel_selection: mergedConfig.allow_agent_channel_selection }
+      : {}),
+  };
+
   const { data, error } = await svc
     .from("department_connections")
     .upsert(
@@ -234,7 +261,7 @@ export async function POST(request: Request) {
         category,
         account_label: finalLabel,
         status: nextStatus,
-        config: validation.normalized,
+        config: finalConfig,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "business_id,department,platform" },
