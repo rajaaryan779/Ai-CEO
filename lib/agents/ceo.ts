@@ -73,10 +73,23 @@ export async function planForObjective(objectiveId: string) {
   const { data: campaign } = objective.campaign_id
     ? await supabase.from("campaigns").select("*").eq("id", objective.campaign_id).maybeSingle()
     : { data: null };
-  const [hits, intelText] = await Promise.all([
+  const [hits, intelText, { data: deptReports }] = await Promise.all([
     searchKnowledge(business.id, objective.text),
     intelligenceBrief(business.id),
+    supabase
+      .from("events")
+      .select("agent, payload, created_at")
+      .eq("business_id", business.id)
+      .eq("type", "department_report_to_ceo")
+      .order("created_at", { ascending: false })
+      .limit(8),
   ]);
+  const ceoKnowledgeUpdates = (deptReports ?? [])
+    .map((r) => {
+      const p = r.payload as { from_department?: string; bot_id?: string; summary?: string } | null;
+      return `- [${p?.from_department ?? r.agent}/${p?.bot_id ?? "head"}] ${p?.summary ?? "completed task"}`;
+    })
+    .join("\n");
   if (hits.length) {
     await supabase.from("events").insert({
       business_id: business.id,
@@ -107,6 +120,7 @@ export async function planForObjective(objectiveId: string) {
       `Lessons so far: ${lessons?.length ? JSON.stringify(lessons) : "none yet"}`,
       `Relevant company documents (follow them when they apply):\n${knowledgeText(hits)}`,
       ...(intelText ? [intelText] : []),
+      ...(ceoKnowledgeUpdates ? [`Recent department reports to AI CEO:\n${ceoKnowledgeUpdates}`] : []),
       `Team (people who can take human tasks):\n${teamBrief(team)}`,
     ].join("\n"),
     async (costUsd, usage) => {

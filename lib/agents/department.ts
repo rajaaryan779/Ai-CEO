@@ -285,6 +285,31 @@ export async function actOnChoice(
 
   if (task.agent === "marketing") {
     const fromBot = botForTool(action.tool);
+    // 1. Every employee bot reports completed work to Marketing Head.
+    await supabase.from("marketing_handoffs").insert({
+      business_id: businessId,
+      task_id: taskId,
+      from_bot: fromBot,
+      to_bot: "marketing_head",
+      summary: `Reported to Marketing Head: ${toolResult.summary}`,
+      status: "completed",
+    });
+
+    // 2. Marketing Head updates AI CEO so AI CEO has all completed knowledge.
+    await supabase.from("events").insert({
+      business_id: businessId,
+      task_id: taskId,
+      agent: "marketing",
+      type: "department_report_to_ceo",
+      payload: {
+        from_department: "marketing",
+        bot_id: fromBot,
+        tool: action.tool,
+        summary: toolResult.summary,
+        data: toolResult.data,
+      },
+    });
+
     const [{ data: deptCfg }, { data: botCfg }] = await Promise.all([
       supabase.from("marketing_department_settings").select("auto_handoff").eq("business_id", businessId).maybeSingle(),
       supabase.from("marketing_bot_configs").select("handoff_targets").eq("business_id", businessId).eq("bot_id", fromBot).maybeSingle(),
@@ -459,6 +484,31 @@ export async function resolveApproval(taskId: string, approved: boolean) {
 
   if (task.agent === "marketing") {
     const fromBot = botForTool(action.tool);
+    // 1. Every employee bot reports completed work to Marketing Head.
+    await supabase.from("marketing_handoffs").insert({
+      business_id: businessId,
+      task_id: taskId,
+      from_bot: fromBot,
+      to_bot: "marketing_head",
+      summary: `Reported to Marketing Head: ${toolResult.summary}`,
+      status: "completed",
+    });
+
+    // 2. Marketing Head updates AI CEO so AI CEO has all completed knowledge.
+    await supabase.from("events").insert({
+      business_id: businessId,
+      task_id: taskId,
+      agent: "marketing",
+      type: "department_report_to_ceo",
+      payload: {
+        from_department: "marketing",
+        bot_id: fromBot,
+        tool: action.tool,
+        summary: toolResult.summary,
+        data: toolResult.data,
+      },
+    });
+
     const [{ data: deptCfg }, { data: botCfg }] = await Promise.all([
       supabase.from("marketing_department_settings").select("auto_handoff").eq("business_id", businessId).maybeSingle(),
       supabase.from("marketing_bot_configs").select("handoff_targets").eq("business_id", businessId).eq("bot_id", fromBot).maybeSingle(),

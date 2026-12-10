@@ -14,7 +14,13 @@ const STATUS_BADGE: Record<string, { label: string; dot: string; text: string }>
 };
 
 function openAgentWindow(botId: string) {
-  window.open(`/departments/marketing/agents/${botId}`, "_blank", "noopener,noreferrer");
+  const target =
+    botId === "__ceo"
+      ? "/agents/ceo"
+      : botId === "__marketing_head"
+        ? "/agents/marketing"
+        : `/departments/marketing/agents/${botId}`;
+  window.open(target, "_blank", "noopener,noreferrer");
 }
 
 export function OfficeRoom({

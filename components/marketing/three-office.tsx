@@ -434,6 +434,14 @@ export function ThreeOffice({
     );
     ceoBrain.position.set(0, 2.45, -4.55);
     scene.add(ceoBrain);
+    const ceoAnchor = new THREE.Vector3(0, 3.15, -4.55);
+    const ceoHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.3, 1.3, 1.3)),
+      trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    ceoHit.position.copy(ceoBrain.position);
+    ceoHit.userData.botId = "__ceo";
+    scene.add(ceoHit);
 
     const podiumGroup = new THREE.Group();
     podiumGroup.position.set(0, 0, -3.15);
@@ -463,6 +471,14 @@ export function ThreeOffice({
     );
     leadHead.position.set(0, 1.66, -0.15);
     podiumGroup.add(leadHead);
+    const headHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.2, 2.0, 1.2)),
+      trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    headHit.position.set(0, 1.0, 0);
+    headHit.userData.botId = "__marketing_head";
+    podiumGroup.add(headHit);
+    const headAnchor = new THREE.Vector3(0, 2.25, -3.15);
     scene.add(podiumGroup);
 
     // Floor Collaboration Cables & Glowing Data Pulses
@@ -498,11 +514,13 @@ export function ThreeOffice({
 
     const brainFloor = new THREE.Vector3(0, 0.02, -4.35);
     const leadFloor = new THREE.Vector3(0, 0.02, -3.15);
+    // Bidirectional: CEO -> Marketing Head (amber) and Marketing Head -> CEO knowledge update (amber upward)
     addCable(brainFloor, leadFloor, true, 0.65);
+    addCable(leadFloor, brainFloor, true, 0.72);
 
     // 6 Interactive Employee Workstations
     const botRigs: AnimatedBotRig[] = [];
-    const pickables: THREE.Object3D[] = [];
+    const pickables: THREE.Object3D[] = [ceoHit, headHit];
     const deskWoodTopMat = trackMat(new THREE.MeshStandardMaterial({ color: "#92572b", roughness: 0.75 }));
     const deskLegMat = trackMat(new THREE.MeshStandardMaterial({ color: "#4a2a14", roughness: 0.85 }));
     const darkPlasticMat = trackMat(new THREE.MeshStandardMaterial({ color: "#18181b", roughness: 0.6 }));
@@ -523,7 +541,9 @@ export function ThreeOffice({
       group.position.set(meta.x, 0, meta.z);
       scene.add(group);
 
+      // Bidirectional: Marketing Head -> Bot desk (task) and Bot desk -> Marketing Head (report back)
       addCable(leadFloor, new THREE.Vector3(meta.x, 0.02, meta.z - 0.55), bot.status === "awaiting", 0.35 + idx * 0.04);
+      addCable(new THREE.Vector3(meta.x, 0.02, meta.z - 0.55), leadFloor, true, 0.3 + idx * 0.03);
 
       // Hover Floor Ring
       const hoverRing = new THREE.Mesh(
@@ -773,6 +793,19 @@ export function ThreeOffice({
       const cw = container.clientWidth || 1;
       const ch = container.clientHeight || 1;
 
+      const ceoEl = overlayRefs.current["__ceo"];
+      if (ceoEl) {
+        projVec.copy(ceoAnchor).project(camera);
+        ceoEl.style.transform = `translate3d(${(((projVec.x + 1) / 2) * cw).toFixed(1)}px, ${(((-projVec.y + 1) / 2) * ch).toFixed(1)}px, 0) translate(-50%, -100%)`;
+        ceoEl.style.opacity = "1";
+      }
+      const headEl = overlayRefs.current["__marketing_head"];
+      if (headEl) {
+        projVec.copy(headAnchor).project(camera);
+        headEl.style.transform = `translate3d(${(((projVec.x + 1) / 2) * cw).toFixed(1)}px, ${(((-projVec.y + 1) / 2) * ch).toFixed(1)}px, 0) translate(-50%, -100%)`;
+        headEl.style.opacity = "1";
+      }
+
       botRigs.forEach((rig) => {
         const live = latestMap.get(rig.botId);
         const status = live?.status ?? rig.status;
@@ -862,6 +895,32 @@ export function ThreeOffice({
 
       {/* Projected HTML Speech/Status Bubbles */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <button
+          type="button"
+          ref={(node) => {
+            overlayRefs.current["__ceo"] = node;
+          }}
+          onClick={() => onOpenAgent("__ceo")}
+          style={{ opacity: 0 }}
+          className="pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded-lg border border-red-500/70 bg-zinc-950/90 px-2 py-0.5 shadow-md backdrop-blur-sm hover:border-red-400"
+        >
+          <span className="whitespace-nowrap text-[10px] font-bold text-red-400">AI CEO</span>
+          <span className="whitespace-nowrap text-[8px] text-zinc-400">Knowledge Hub</span>
+        </button>
+
+        <button
+          type="button"
+          ref={(node) => {
+            overlayRefs.current["__marketing_head"] = node;
+          }}
+          onClick={() => onOpenAgent("__marketing_head")}
+          style={{ opacity: 0 }}
+          className="pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded-lg border border-amber-500/70 bg-zinc-950/90 px-2 py-0.5 shadow-md backdrop-blur-sm hover:border-amber-400"
+        >
+          <span className="whitespace-nowrap text-[10px] font-bold text-amber-300">Marketing Head</span>
+          <span className="whitespace-nowrap text-[8px] text-zinc-400">Reports → AI CEO</span>
+        </button>
+
         {bots.map((bot) => {
           const meta = DESK_POSITIONS[bot.id];
           const st = STATUS_META[bot.status] ?? STATUS_META.idle;
