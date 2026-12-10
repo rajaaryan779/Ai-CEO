@@ -101,6 +101,7 @@ export function AgentDetailPage({
   const [maskedKey, setMaskedKey] = useState<string | null>(bot.api_key_masked);
   const [newApiKey, setNewApiKey] = useState("");
   const [secretSaving, setSecretSaving] = useState(false);
+  const [secretTesting, setSecretTesting] = useState(false);
   const [secretMessage, setSecretMessage] = useState<string | null>(null);
   const [secretError, setSecretError] = useState<string | null>(null);
 
@@ -272,6 +273,40 @@ export function AgentDetailPage({
     }
     setSavedAt(new Date().toLocaleTimeString());
     router.refresh();
+  }
+
+  async function handleTestSecret() {
+    setSecretTesting(true);
+    setSecretError(null);
+    setSecretMessage(null);
+    try {
+      const res = await fetch("/api/marketing/models/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: secretProvider,
+          api_key: newApiKey.trim() || undefined,
+          endpoint_url: endpointUrl.trim() || undefined,
+          model_id: modelId.trim() || undefined,
+          bot_id: bot.id,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        detail?: string;
+        latency_ms?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setSecretError(json.error ?? "API key test failed");
+      } else {
+        setSecretMessage(`${json.detail ?? "Connection verified"} (${json.latency_ms ?? 0}ms)`);
+      }
+    } catch {
+      setSecretError("Failed to test API key");
+    } finally {
+      setSecretTesting(false);
+    }
   }
 
   async function handleSaveSecret() {
@@ -472,7 +507,7 @@ export function AgentDetailPage({
               </h2>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-1">
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Adapter Type</span>
                 <select
@@ -492,18 +527,6 @@ export function AgentDetailPage({
                   <option value="deepseek_api">DeepSeek API</option>
                   <option value="openrouter">OpenRouter Gateway</option>
                   <option value="custom_http">Custom Endpoint (OpenAI-Compatible)</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-muted-foreground">Model Tier (Fallback)</span>
-                <select
-                  value={modelTier}
-                  onChange={(e) => setModelTier(e.target.value as BotModelTier)}
-                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
-                >
-                  <option value="haiku">Haiku (Fast / Low Cost)</option>
-                  <option value="sonnet">Sonnet (Balanced)</option>
-                  <option value="opus">Opus (Deep Strategy)</option>
                 </select>
               </label>
             </div>
@@ -629,6 +652,15 @@ export function AgentDetailPage({
                   <Button
                     type="button"
                     size="sm"
+                    variant="outline"
+                    disabled={secretTesting || secretSaving || (!newApiKey.trim() && !maskedKey && secretProvider !== "custom")}
+                    onClick={handleTestSecret}
+                  >
+                    {secretTesting ? "Testing..." : "Test Key"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
                     variant="secondary"
                     disabled={secretSaving || newApiKey.trim().length < 8}
                     onClick={handleSaveSecret}
@@ -651,6 +683,24 @@ export function AgentDetailPage({
               </div>
               {secretMessage && <p className="mt-2 text-xs text-emerald-400">{secretMessage}</p>}
               {secretError && <p className="mt-2 text-xs text-destructive">{secretError}</p>}
+            </div>
+
+            {/* Separate Model Fallback (below primary model & API key) */}
+            <div className="mt-4 rounded-lg border border-border bg-background/40 p-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Fallback Model Tier (used if primary model or API key is unavailable)
+                </span>
+                <select
+                  value={modelTier}
+                  onChange={(e) => setModelTier(e.target.value as BotModelTier)}
+                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs outline-none focus:border-primary"
+                >
+                  <option value="haiku">Haiku (Fast / Low Cost)</option>
+                  <option value="sonnet">Sonnet (Balanced)</option>
+                  <option value="opus">Opus (Deep Strategy)</option>
+                </select>
+              </label>
             </div>
 
             {/* Env Vars Editor */}
