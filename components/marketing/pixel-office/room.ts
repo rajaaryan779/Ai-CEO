@@ -1,12 +1,12 @@
 import { PALETTE } from "./palette";
 import { GRID_H, GRID_W } from "./pathfinding";
 
-export const LOGICAL_W = 480;
-export const LOGICAL_H = 270;
+export const LOGICAL_W = 440;
+export const LOGICAL_H = 250;
 export const TILE_W = 32;
 export const TILE_H = 16;
-export const ORIGIN_X = 240;
-export const ORIGIN_Y = 74;
+export const ORIGIN_X = 220;
+export const ORIGIN_Y = 58;
 
 export function isoToScreen(tx: number, ty: number, tz = 0): { sx: number; sy: number } {
   return {

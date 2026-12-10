@@ -37,6 +37,15 @@ const BUBBLE_TAG: Record<string, string> = {
   analytics: "GA4 / Ads",
 };
 
+const SHORT_LABEL: Record<string, string> = {
+  intel: "Intel",
+  seo: "SEO / GEO",
+  creative: "Creative",
+  scheduler: "Scheduler",
+  publisher: "Publisher",
+  analytics: "Ads / GA4",
+};
+
 type RenderItem = {
   depth: number;
   draw: (ctx: CanvasRenderingContext2D) => void;
@@ -81,7 +90,7 @@ export function PixelOffice({
     const resize = () => {
       const cw = Math.max(320, Math.floor(container.clientWidth));
       const ch = Math.max(260, Math.floor(container.clientHeight));
-      const scale = Math.max(1, Math.floor(Math.min(cw / LOGICAL_W, ch / LOGICAL_H)));
+      const scale = Math.max(1, Math.min(cw / LOGICAL_W, ch / LOGICAL_H));
       const offsetX = Math.floor((cw - LOGICAL_W * scale) / 2);
       const offsetY = Math.floor((ch - LOGICAL_H * scale) / 2);
       displayCanvas.width = cw;
@@ -316,7 +325,7 @@ export function PixelOffice({
   return (
     <div
       ref={containerRef}
-      className="relative h-[430px] w-full overflow-hidden rounded-2xl border border-border bg-[#120f12] shadow-inner sm:h-[540px]"
+      className="relative h-[480px] w-full overflow-hidden rounded-2xl border border-border bg-[#120f12] shadow-inner sm:h-[600px] lg:h-[640px]"
     >
       <canvas
         ref={canvasRef}
@@ -333,10 +342,10 @@ export function PixelOffice({
           }}
           onClick={() => onOpenAgent("__ceo")}
           style={{ opacity: 0 }}
-          className="pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded-md border border-red-500/70 bg-zinc-950/90 px-2 py-0.5 shadow backdrop-blur-xs hover:border-red-400"
+          className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-red-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-red-400"
         >
+          <span className="size-1.5 shrink-0 rounded-full bg-red-500" />
           <span className="whitespace-nowrap text-[10px] font-bold text-red-400">AI CEO</span>
-          <span className="whitespace-nowrap text-[8px] text-zinc-400">Knowledge Hub</span>
         </button>
 
         <button
@@ -346,16 +355,18 @@ export function PixelOffice({
           }}
           onClick={() => onOpenAgent("__marketing_head")}
           style={{ opacity: 0 }}
-          className="pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded-md border border-amber-500/70 bg-zinc-950/90 px-2 py-0.5 shadow backdrop-blur-xs hover:border-amber-400"
+          className="pointer-events-auto absolute left-0 top-0 flex items-center gap-1 rounded border border-amber-500/70 bg-zinc-950/90 px-1.5 py-0.5 shadow backdrop-blur-xs hover:border-amber-400"
         >
-          <span className="whitespace-nowrap text-[10px] font-bold text-amber-300">Marketing Head</span>
-          <span className="whitespace-nowrap text-[8px] text-zinc-400">Reports → AI CEO</span>
+          <span className="size-1.5 shrink-0 rounded-full bg-amber-400" />
+          <span className="whitespace-nowrap text-[10px] font-bold text-amber-300">Mktg Head</span>
         </button>
 
         {bots.map((bot) => {
           const st = STATUS_META[bot.status] ?? STATUS_META.idle;
           const isHovered = hoveredId === bot.id;
+          const showDetail = isHovered || bot.status === "working" || bot.status === "awaiting";
           const tag = bot.status === "awaiting" ? "Approve!" : BUBBLE_TAG[bot.id] ?? bot.title;
+          const label = showDetail ? bot.display_name : SHORT_LABEL[bot.id] ?? bot.display_name;
           return (
             <button
               key={bot.id}
@@ -365,19 +376,21 @@ export function PixelOffice({
               }}
               onClick={() => onOpenAgent(bot.id)}
               style={{ opacity: 0 }}
-              className={`pointer-events-auto absolute left-0 top-0 flex flex-col items-center gap-0.5 rounded-md border px-2 py-0.5 shadow backdrop-blur-xs transition-colors ${
+              className={`pointer-events-auto absolute left-0 top-0 flex flex-col items-center rounded border px-1.5 py-0.5 shadow backdrop-blur-xs transition-colors ${
                 isHovered
-                  ? "border-primary bg-zinc-950/95 ring-1 ring-primary/40"
+                  ? "z-20 border-primary bg-zinc-950/95 ring-1 ring-primary/40"
                   : bot.status === "awaiting"
-                    ? "border-amber-500/80 bg-zinc-950/90"
+                    ? "z-10 border-amber-500/80 bg-zinc-950/90"
                     : "border-zinc-700/80 bg-zinc-950/85 hover:border-primary/70"
               }`}
             >
-              <span className="flex items-center gap-1.5 whitespace-nowrap text-[10px] font-semibold text-zinc-100">
+              <span className="flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-zinc-100">
                 <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: st.dot }} />
-                {bot.display_name}
+                {label}
               </span>
-              <span className="whitespace-nowrap text-[9px] text-zinc-400">{tag}</span>
+              {showDetail && (
+                <span className="whitespace-nowrap text-[9px] text-zinc-400">{tag}</span>
+              )}
             </button>
           );
         })}
