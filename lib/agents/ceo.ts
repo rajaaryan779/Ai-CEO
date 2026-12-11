@@ -133,7 +133,7 @@ export async function planForObjective(objectiveId: string) {
     },
   );
 
-  const { data: insertedTasks, error: insertError } = await supabase
+  let { data: insertedTasks, error: insertError } = await supabase
     .from("tasks")
     .insert(
       plan.tasks.map((t) => ({
@@ -148,9 +148,27 @@ export async function planForObjective(objectiveId: string) {
       })),
     )
     .select();
+  if (insertError && /priority|delegated_by|schema cache/i.test(insertError.message)) {
+    const retry = await supabase
+      .from("tasks")
+      .insert(
+        plan.tasks.map((t) => ({
+          objective_id: objectiveId,
+          agent: t.agent,
+          assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
+          description: t.description,
+          status: "queued",
+          predicted_effect: t.predicted_effect,
+        })),
+      )
+      .select();
+    insertedTasks = retry.data;
+    insertError = retry.error;
+  }
   if (insertError) throw insertError;
+  const createdTasks = insertedTasks ?? [];
 
-  for (const t of (insertedTasks ?? []).filter((x) => x.agent === "human")) {
+  for (const t of createdTasks.filter((x) => x.agent === "human")) {
     await announceHumanTask(business.id, t, team.find((m) => m.id === t.assignee_id) ?? null, "ceo");
   }
 
@@ -178,5 +196,5 @@ export async function planForObjective(objectiveId: string) {
     review_at: objective.deadline ?? new Date(Date.now() + 7 * 864e5).toISOString(),
   });
 
-  return insertedTasks;
+  return createdTasks;
 }

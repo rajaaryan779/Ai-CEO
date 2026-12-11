@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Flag, ListTodo, MessageSquare, Send } from "lucide-react";
+import { Flag, ListTodo, Maximize2, MessageSquare, Minimize2, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,6 +46,7 @@ export function AgentChatPanel({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -120,7 +121,7 @@ export function AgentChatPanel({
   }
 
   return (
-    <Card className="border-border/80">
+    <Card className={expanded ? "fixed inset-4 z-50 flex flex-col border-border bg-card shadow-2xl" : "border-border/80"}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex items-center gap-2">
           <MessageSquare className="size-4 text-primary" />
@@ -128,34 +129,46 @@ export function AgentChatPanel({
             Chat &amp; Delegate — {agentName}
           </CardTitle>
         </div>
-        <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setMode("chat")}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                mode === "chat" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <MessageSquare className="size-3" />
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("delegate")}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                mode === "delegate" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <ListTodo className="size-3" />
+              Delegate Task
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => setMode("chat")}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
-              mode === "chat" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
-            }`}
+            onClick={() => setExpanded((v) => !v)}
+            title={expanded ? "Restore size" : "Expand chat window"}
+            className="rounded-lg border border-border bg-background p-1.5 text-muted-foreground hover:text-foreground"
           >
-            <MessageSquare className="size-3" />
-            Chat
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("delegate")}
-            className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
-              mode === "delegate" ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <ListTodo className="size-3" />
-            Delegate Task
+            {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
           </button>
         </div>
       </CardHeader>
 
-      <CardContent className="flex flex-col gap-3">
+      <CardContent className={`flex flex-col gap-3 ${expanded ? "flex-1 min-h-0" : ""}`}>
         <div
           ref={scrollRef}
-          className="flex h-64 flex-col gap-2.5 overflow-y-auto rounded-xl border border-border bg-background/60 p-3"
+          className={`flex flex-col gap-2.5 overflow-y-auto rounded-xl border border-border bg-background/60 p-3 ${
+            expanded ? "flex-1 min-h-0" : "h-[420px]"
+          }`}
         >
           {loading ? (
             <p className="m-auto text-xs text-muted-foreground">Loading conversation...</p>

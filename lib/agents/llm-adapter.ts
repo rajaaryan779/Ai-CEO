@@ -4,7 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { generateJson as cliGenerateJson, generateText as cliGenerateText, type TokenUsage, type UsageCallback } from "@/lib/agents/claude-cli";
 import { chatEndpointFor, normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
 import { getLocalSecret } from "@/lib/agents/local-store";
-import type { SecretProvider } from "@/lib/marketing/model-discovery";
+import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 
 export { chatEndpointFor, normalizeSecretLookupKey };
 
@@ -25,6 +25,26 @@ const TIER_TO_ANTHROPIC: Record<"haiku" | "sonnet" | "opus", string> = {
   haiku: "claude-haiku-4-5-20251001",
   sonnet: "claude-sonnet-4-6",
   opus: "claude-opus-4-6",
+};
+
+const DEFAULT_MODEL_BY_PROVIDER: Record<SecretProvider, string> = {
+  anthropic: "claude-sonnet-4-6",
+  openai: "gpt-4o-mini",
+  openrouter: "openai/gpt-4o-mini",
+  gemini: "gemini-2.5-flash",
+  nvidia: "meta/llama-3.3-70b-instruct",
+  deepseek: "deepseek-chat",
+  custom: "",
+};
+
+const PROVIDER_TO_ADAPTER: Record<SecretProvider, string> = {
+  anthropic: "anthropic_api",
+  openai: "openai_api",
+  openrouter: "openrouter",
+  gemini: "gemini_api",
+  nvidia: "nvidia_api",
+  deepseek: "deepseek_api",
+  custom: "custom_http",
 };
 
 export async function resolveAgentModelConfig(businessId: string, agentKey: string): Promise<ResolvedAgentModel> {
@@ -59,37 +79,45 @@ export async function resolveAgentModelConfig(businessId: string, agentKey: stri
     // service role key missing or invalid; fall back to local store
   }
 
-  if (!apiKey) {
-    const local = getLocalSecret(businessId, lookupId);
-    if (local) {
+  let localModelId: string | null = null;
+  let localAdapterType: string | null = null;
+  const local = getLocalSecret(businessId, lookupId);
+  if (local) {
+    if (!apiKey) {
       secretProvider = (local.provider as SecretProvider) ?? null;
       apiKey = local.api_key_secret;
       secretEndpoint = local.endpoint_url;
     }
+    localModelId = local.model_id ?? null;
+    localAdapterType = local.adapter_type ?? null;
   }
 
-  const adapterType = (cfg?.adapter_type as string) || "claude_local";
+  const rawAdapter = (cfg?.adapter_type as string) || localAdapterType || "claude_local";
   const provider: SecretProvider =
     secretProvider ??
-    (adapterType === "openai_api"
+    (rawAdapter === "openai_api"
       ? "openai"
-      : adapterType === "openrouter"
+      : rawAdapter === "openrouter"
         ? "openrouter"
-        : adapterType === "gemini_api"
+        : rawAdapter === "gemini_api"
           ? "gemini"
-          : adapterType === "nvidia_api"
+          : rawAdapter === "nvidia_api"
             ? "nvidia"
-            : adapterType === "deepseek_api"
+            : rawAdapter === "deepseek_api"
               ? "deepseek"
-              : adapterType === "custom_http"
+              : rawAdapter === "custom_http"
                 ? "custom"
                 : "anthropic");
+
+  // If a per-agent API key is saved, automatically use that provider's API adapter even if adapter_type was left at claude_local
+  const adapterType =
+    apiKey && rawAdapter === "claude_local" ? PROVIDER_TO_ADAPTER[provider] : rawAdapter;
 
   return {
     agentKey,
     adapterType,
     provider,
-    modelId: (cfg?.model_id as string | null) ?? null,
+    modelId: (cfg?.model_id as string | null) ?? localModelId ?? null,
     modelTier: ((cfg?.model_tier as "haiku" | "sonnet" | "opus") ?? "sonnet"),
     endpointUrl: (cfg?.endpoint_url as string | null) ?? secretEndpoint ?? null,
     apiKey,
@@ -105,7 +133,22 @@ async function callProviderText(
   prompt: string,
 ): Promise<{ text: string; usage: TokenUsage; costUsd: number }> {
   const apiKey = cfg.apiKey?.trim() ?? "";
-  const model = cfg.modelId?.trim() || TIER_TO_ANTHROPIC[cfg.modelTier] || "claude-sonnet-4-6";
+  let model = cfg.modelId?.trim() || "";
+  if (!model && apiKey) {
+    const discovered = await discoverModels({
+      provider: cfg.provider,
+      apiKey,
+      endpointUrl: cfg.endpointUrl ?? undefined,
+    });
+    if (discovered.models.length > 0) {
+      model = discovered.models[0].id;
+    }
+  }
+  if (!model) {
+    model =
+      (cfg.provider === "anthropic" ? TIER_TO_ANTHROPIC[cfg.modelTier] : DEFAULT_MODEL_BY_PROVIDER[cfg.provider]) ||
+      "claude-sonnet-4-6";
+  }
   const signal = AbortSignal.timeout(cfg.timeoutSec * 1000);
 
   if (cfg.provider === "gemini") {
@@ -229,7 +272,17 @@ export async function generateTextForAgent(
       throw err;
     }
   }
-  return cliGenerateText(system, prompt, onUsage);
+  try {
+    return await cliGenerateText(system, prompt, onUsage);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/ENOENT/i.test(msg)) {
+      throw new Error(
+        `No API key configured for ${cfg?.agentKey ?? "this agent"} and local 'claude' CLI was not found. Save an API key & model in "Model & Per-Agent API Key" first.`,
+      );
+    }
+    throw err;
+  }
 }
 
 export async function generateJsonForAgent<T>(

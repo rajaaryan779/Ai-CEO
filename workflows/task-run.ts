@@ -93,11 +93,11 @@ async function prioritizeTaskIdsStep(taskIds: string[]) {
   "use step";
   if (taskIds.length <= 1) return taskIds;
   const supabase = getSupabase();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("tasks")
     .select("id, priority, created_at")
     .in("id", taskIds);
-  if (!data?.length) return taskIds;
+  if (error || !data?.length) return taskIds;
   return sortTasksByPriority(data).map((t) => t.id);
 }
 

@@ -4,7 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
-import { getLocalSecret } from "@/lib/agents/local-store";
+import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
 
 export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
@@ -83,9 +83,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ agent
 
   const lookupId = normalizeSecretLookupKey(resolved.agentKey);
   const { credit_cap_usd: _cap, credit_window: _win, ...fields } = parsed.data;
+  patchLocalSecretMeta(business.id, lookupId, {
+    ...(fields.model_id !== undefined ? { model_id: fields.model_id } : {}),
+    ...(fields.adapter_type !== undefined ? { adapter_type: fields.adapter_type } : {}),
+    ...(fields.endpoint_url !== undefined ? { endpoint_url: fields.endpoint_url } : {}),
+  });
   const supabase = getSupabase();
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("marketing_bot_configs")
     .upsert(
       {
@@ -100,6 +105,27 @@ export async function PATCH(request: Request, context: { params: Promise<{ agent
     )
     .select()
     .single();
+
+  if (error && /model_id|endpoint_url|custom_headers|schema cache/i.test(error.message)) {
+    const { model_id: _m, endpoint_url: _e, custom_headers: _h, ...safeFields } = fields;
+    const retry = await supabase
+      .from("marketing_bot_configs")
+      .upsert(
+        {
+          business_id: business.id,
+          bot_id: lookupId,
+          display_name: safeFields.display_name ?? resolved.displayName,
+          role_summary: safeFields.role_summary ?? resolved.roleSummary,
+          ...safeFields,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "business_id,bot_id" },
+      )
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ config: data });

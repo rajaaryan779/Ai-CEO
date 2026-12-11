@@ -201,7 +201,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     const effectiveBotId = resolved.botId || targetBotId || null;
     const objectiveId = await getOrCreateDirectObjective(business.id);
 
-    const { data: task, error: taskErr } = await supabase
+    let { data: task, error: taskErr } = await supabase
       .from("tasks")
       .insert({
         objective_id: objectiveId,
@@ -215,16 +215,37 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       .select()
       .single();
 
+    // Fallback if remote Supabase hasn't applied 20261211000000 (bot_id / delegated_by / priority columns)
+    if (taskErr && /bot_id|delegated_by|priority|schema cache/i.test(taskErr.message)) {
+      const tag = `[priority:${priority}]${effectiveBotId ? ` [bot:${effectiveBotId}]` : ""}`;
+      const retry = await supabase
+        .from("tasks")
+        .insert({
+          objective_id: objectiveId,
+          agent: effectiveAgent,
+          description: `${tag} ${message}`,
+          status: "queued",
+        })
+        .select()
+        .single();
+      task = retry.data;
+      taskErr = retry.error;
+    }
+
     if (taskErr || !task) {
       return NextResponse.json({ error: taskErr?.message ?? "Failed to create task" }, { status: 500 });
     }
 
     if (runNow) {
-      await start(runSingleTaskWorkflow, [task.id]);
+      try {
+        await start(runSingleTaskWorkflow, [task.id]);
+      } catch (wfErr) {
+        console.warn("[chat delegate] workflow start error:", wfErr);
+      }
     }
 
     const targetLabel = effectiveBotId ? `→ ${effectiveBotId}` : "";
-    const { data: assistantMsg } = await supabase
+    const { data: insertedAssistantMsg } = await supabase
       .from("agent_messages")
       .insert({
         business_id: business.id,
@@ -237,6 +258,18 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       })
       .select()
       .single();
+
+    const assistantMsg = insertedAssistantMsg ?? {
+      id: `local-assistant-${Date.now()}`,
+      role: "assistant" as const,
+      content: `Accepted [${priority.toUpperCase()}] task ${targetLabel}: "${message}"${runNow ? " — running now." : " — queued."}`,
+      task_id: task.id,
+      priority,
+      created_at: new Date().toISOString(),
+    };
+    if (missingChatTable) {
+      appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
+    }
 
     return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg, task });
   }

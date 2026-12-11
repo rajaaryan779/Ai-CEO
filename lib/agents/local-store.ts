@@ -6,6 +6,8 @@ export type LocalSecretRecord = {
   api_key_masked: string;
   api_key_secret: string;
   endpoint_url: string | null;
+  model_id?: string | null;
+  adapter_type?: string | null;
   updated_at: string;
 };
 
@@ -79,6 +81,25 @@ export function setLocalSecret(businessId: string, botId: string, record: LocalS
 export function deleteLocalSecret(businessId: string, botId: string) {
   const store = readStore();
   delete store.secrets[secretKey(businessId, botId)];
+  writeStore(store);
+}
+
+export function patchLocalSecretMeta(
+  businessId: string,
+  botId: string,
+  patch: { model_id?: string | null; adapter_type?: string | null; endpoint_url?: string | null },
+) {
+  const store = readStore();
+  const key = secretKey(businessId, botId);
+  const existing = store.secrets[key];
+  if (!existing) return;
+  store.secrets[key] = {
+    ...existing,
+    ...(patch.model_id !== undefined ? { model_id: patch.model_id } : {}),
+    ...(patch.adapter_type !== undefined ? { adapter_type: patch.adapter_type } : {}),
+    ...(patch.endpoint_url !== undefined ? { endpoint_url: patch.endpoint_url } : {}),
+    updated_at: new Date().toISOString(),
+  };
   writeStore(store);
 }
 

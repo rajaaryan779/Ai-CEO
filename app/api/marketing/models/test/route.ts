@@ -4,7 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
-import { getLocalSecret } from "@/lib/agents/local-store";
+import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
 
 const TestSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -129,6 +129,20 @@ export async function POST(request: Request) {
         latency_ms: Date.now() - started,
         error: err instanceof Error ? err.message : "Model ping failed",
       });
+    }
+  }
+
+  if (modelId && botId) {
+    try {
+      const business = await getPrimaryBusiness();
+      if (business) {
+        patchLocalSecretMeta(business.id, normalizeSecretLookupKey(botId), {
+          model_id: modelId,
+          endpoint_url: endpointUrl || undefined,
+        });
+      }
+    } catch {
+      // ignore
     }
   }
 

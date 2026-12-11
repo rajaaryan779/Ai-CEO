@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { patchLocalSecretMeta } from "@/lib/agents/local-store";
 
 export async function PATCH(request: Request, context: { params: Promise<{ botId: string }> }) {
   const { botId } = await context.params;
@@ -18,7 +19,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ botId
   const { credit_cap_usd, credit_window, ...botFields } = parsed.data;
   const supabase = getSupabase();
 
-  const { data, error } = await supabase
+  patchLocalSecretMeta(business.id, botId, {
+    ...(botFields.model_id !== undefined ? { model_id: botFields.model_id } : {}),
+    ...(botFields.adapter_type !== undefined ? { adapter_type: botFields.adapter_type } : {}),
+    ...(botFields.endpoint_url !== undefined ? { endpoint_url: botFields.endpoint_url } : {}),
+  });
+
+  let { data, error } = await supabase
     .from("marketing_bot_configs")
     .upsert(
       {
@@ -34,6 +41,27 @@ export async function PATCH(request: Request, context: { params: Promise<{ botId
     )
     .select()
     .single();
+  if (error && /model_id|endpoint_url|custom_headers|schema cache/i.test(error.message)) {
+    const { model_id: _m, endpoint_url: _e, custom_headers: _h, ...safeFields } = botFields;
+    const retry = await supabase
+      .from("marketing_bot_configs")
+      .upsert(
+        {
+          business_id: business.id,
+          bot_id: botId,
+          display_name: safeFields.display_name ?? def.name,
+          title: safeFields.title ?? def.title,
+          role_summary: safeFields.role_summary ?? def.roleSummary,
+          ...safeFields,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "business_id,bot_id" },
+      )
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   if (credit_cap_usd !== undefined) {
