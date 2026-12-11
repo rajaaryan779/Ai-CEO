@@ -44,6 +44,8 @@ export function AgentChatPanel({
   const [targetBotId, setTargetBotId] = useState<string>("");
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState<string>("");
+  const [waitingReply, setWaitingReply] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -73,17 +75,32 @@ export function AgentChatPanel({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages.length]);
+  }, [messages.length, streamingText, waitingReply]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
     if (!text || sending) return;
 
+    const optimisticId = `opt-${Date.now()}`;
+    const optimisticUser: ChatMessage = {
+      id: optimisticId,
+      role: "user",
+      content: text,
+      priority: mode === "delegate" ? priority : null,
+      created_at: new Date().toISOString(),
+    };
+
+    // Immediately show the sent message in the chat window & clear the input
+    setMessages((prev) => [...prev, optimisticUser]);
+    setInput("");
     setSending(true);
+    setWaitingReply(true);
+    setStreamingText("");
     setError(null);
 
     try {
+      const useStream = mode === "chat";
       const res = await fetch(`/api/agents/${encodeURIComponent(agentKey)}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -91,10 +108,63 @@ export function AgentChatPanel({
           message: text,
           mode,
           priority,
+          stream: useStream,
           ...(canDelegateToBots && mode === "delegate" && targetBotId ? { target_bot_id: targetBotId } : {}),
           run_now: true,
         }),
       });
+
+      const contentType = res.headers.get("content-type") ?? "";
+      if (useStream && res.ok && contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let currentEvent = "message";
+        let accumulated = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? "";
+          for (const raw of lines) {
+            const line = raw.trim();
+            if (line.startsWith("event:")) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              const dataStr = line.slice(5).trim();
+              if (!dataStr) continue;
+              const payload = JSON.parse(dataStr) as {
+                text?: string;
+                userMessage?: ChatMessage;
+                assistantMessage?: ChatMessage;
+                error?: string;
+              };
+              if (currentEvent === "delta" && payload.text) {
+                accumulated += payload.text;
+                setStreamingText(accumulated);
+              } else if (currentEvent === "done") {
+                setMessages((prev) => {
+                  const withoutOpt = prev.filter((m) => m.id !== optimisticId);
+                  return [
+                    ...withoutOpt,
+                    ...(payload.userMessage ? [payload.userMessage] : [optimisticUser]),
+                    ...(payload.assistantMessage ? [payload.assistantMessage] : []),
+                  ];
+                });
+                setStreamingText("");
+                setWaitingReply(false);
+              } else if (currentEvent === "error") {
+                setError(payload.error ?? "Agent stream failed");
+                setWaitingReply(false);
+              }
+            }
+          }
+        }
+        return;
+      }
+
       const json = (await res.json().catch(() => ({}))) as {
         userMessage?: ChatMessage;
         assistantMessage?: ChatMessage;
@@ -106,17 +176,21 @@ export function AgentChatPanel({
         return;
       }
       if (json.warning) setWarning(json.warning);
-      setMessages((prev) => [
-        ...prev,
-        ...(json.userMessage ? [json.userMessage] : []),
-        ...(json.assistantMessage ? [json.assistantMessage] : []),
-      ]);
-      setInput("");
+      setMessages((prev) => {
+        const withoutOpt = prev.filter((m) => m.id !== optimisticId);
+        return [
+          ...withoutOpt,
+          ...(json.userMessage ? [json.userMessage] : [optimisticUser]),
+          ...(json.assistantMessage ? [json.assistantMessage] : []),
+        ];
+      });
       if (mode === "delegate") router.refresh();
     } catch {
       setError("Network error while contacting agent");
     } finally {
       setSending(false);
+      setWaitingReply(false);
+      setStreamingText("");
     }
   }
 
@@ -206,6 +280,26 @@ export function AgentChatPanel({
                 </div>
               );
             })
+          )}
+          {waitingReply && (
+            <div className="flex max-w-[88%] flex-col gap-1 self-start rounded-xl border border-border bg-card px-3 py-2 text-xs text-foreground">
+              <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                <span className="font-semibold">{agentName}</span>
+                <span className="text-primary">{streamingText ? "streaming..." : "thinking"}</span>
+              </div>
+              {streamingText ? (
+                <p className="whitespace-pre-wrap leading-relaxed">
+                  {streamingText}
+                  <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-primary align-middle" />
+                </p>
+              ) : (
+                <div className="flex items-center gap-1 py-1" aria-label="Agent is typing">
+                  <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:0ms]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:150ms]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-primary [animation-delay:300ms]" />
+                </div>
+              )}
+            </div>
           )}
         </div>
 

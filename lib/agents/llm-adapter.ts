@@ -267,7 +267,6 @@ export async function generateTextForAgent(
       await onUsage?.(res.costUsd, res.usage);
       return res.text;
     } catch (err) {
-      // Fall back to claude_local only if primary fails and claude CLI is available
       console.warn(`[llm-adapter] primary ${cfg.provider}/${cfg.modelId ?? cfg.modelTier} failed:`, err);
       throw err;
     }
@@ -283,6 +282,185 @@ export async function generateTextForAgent(
     }
     throw err;
   }
+}
+
+async function resolveModelName(cfg: ResolvedAgentModel, apiKey: string): Promise<string> {
+  let model = cfg.modelId?.trim() || "";
+  if (!model && apiKey) {
+    const discovered = await discoverModels({
+      provider: cfg.provider,
+      apiKey,
+      endpointUrl: cfg.endpointUrl ?? undefined,
+    });
+    if (discovered.models.length > 0) model = discovered.models[0].id;
+  }
+  return (
+    model ||
+    (cfg.provider === "anthropic" ? TIER_TO_ANTHROPIC[cfg.modelTier] : DEFAULT_MODEL_BY_PROVIDER[cfg.provider]) ||
+    "claude-sonnet-4-6"
+  );
+}
+
+async function consumeSseLines(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (dataLine: string) => void,
+) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (payload && payload !== "[DONE]") onEvent(payload);
+    }
+  }
+  const tail = buffer.trim();
+  if (tail.startsWith("data:")) {
+    const payload = tail.slice(5).trim();
+    if (payload && payload !== "[DONE]") onEvent(payload);
+  }
+}
+
+export async function streamTextForAgent(
+  cfg: ResolvedAgentModel | null,
+  system: string,
+  prompt: string,
+  onDelta: (chunk: string) => void,
+  onUsage?: UsageCallback,
+): Promise<string> {
+  if (!cfg || !cfg.apiKey || cfg.adapterType === "claude_local") {
+    const full = await generateTextForAgent(cfg, system, prompt, onUsage);
+    onDelta(full);
+    return full;
+  }
+
+  const apiKey = cfg.apiKey.trim();
+  const model = await resolveModelName(cfg, apiKey);
+  const signal = AbortSignal.timeout(cfg.timeoutSec * 1000);
+  let fullText = "";
+
+  if (cfg.provider === "gemini") {
+    const base = chatEndpointFor("gemini", cfg.endpointUrl);
+    const url = `${base}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+      }),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(err.error?.message ?? `Gemini HTTP ${res.status}`);
+    }
+    await consumeSseLines(res.body, (payload) => {
+      try {
+        const parsed = JSON.parse(payload) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = parsed.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        if (text) {
+          fullText += text;
+          onDelta(text);
+        }
+      } catch {
+        // ignore partial JSON
+      }
+    });
+    await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
+    return fullText.trim();
+  }
+
+  if (cfg.provider === "anthropic") {
+    const url = chatEndpointFor("anthropic", cfg.endpointUrl);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 2048,
+        stream: true,
+        system,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
+    }
+    await consumeSseLines(res.body, (payload) => {
+      try {
+        const parsed = JSON.parse(payload) as { type?: string; delta?: { type?: string; text?: string } };
+        if (parsed.type === "content_block_delta" && parsed.delta?.text) {
+          fullText += parsed.delta.text;
+          onDelta(parsed.delta.text);
+        }
+      } catch {
+        // ignore
+      }
+    });
+    await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
+    return fullText.trim();
+  }
+
+  // OpenAI-compatible SSE stream (nvidia, openai, deepseek, openrouter, custom)
+  const url = chatEndpointFor(cfg.provider, cfg.endpointUrl);
+  if (!url) throw new Error("Custom endpoint URL is missing");
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...cfg.customHeaders,
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model,
+      stream: true,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+    }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
+    throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
+  }
+
+  await consumeSseLines(res.body, (payload) => {
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{ delta?: { content?: string } }>;
+      };
+      const delta = parsed.choices?.[0]?.delta?.content ?? "";
+      if (delta) {
+        fullText += delta;
+        onDelta(delta);
+      }
+    } catch {
+      // ignore
+    }
+  });
+
+  await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
+  return fullText.trim();
 }
 
 export async function generateJsonForAgent<T>(

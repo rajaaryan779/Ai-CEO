@@ -5,7 +5,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
-import { generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
+import { generateTextForAgent, resolveAgentModelConfig, streamTextForAgent } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
 import { planForObjective } from "@/lib/agents/ceo";
 import { spendBlockedReason } from "@/lib/policy/budget";
@@ -17,6 +17,7 @@ const PostSchema = z.object({
   priority: z.enum(TASK_PRIORITIES).default("medium"),
   target_bot_id: z.string().trim().max(60).optional(),
   run_now: z.boolean().default(true),
+  stream: z.boolean().default(false),
 });
 
 async function getOrCreateDirectObjective(businessId: string): Promise<string> {
@@ -112,7 +113,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
 
   const supabase = getSupabase();
-  const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow } = parsed.data;
+  const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow, stream } = parsed.data;
 
   const { data: insertedUserMsg, error: userErr } = await supabase
     .from("agent_messages")
@@ -297,28 +298,83 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     .join("\n");
 
   const modelCfg = await resolveAgentModelConfig(business.id, resolved.agentKey);
+  const systemPrompt = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`;
+  const userPrompt = historyText
+    ? `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`
+    : `Founder says: ${message}\n\nRespond concisely and helpfully.`;
+
+  const recordUsage = async (costUsd: number, usage: Record<string, unknown>) => {
+    await supabase.from("events").insert({
+      business_id: business.id,
+      agent: resolved.agent,
+      type: "llm_call",
+      payload: {
+        cost_usd: costUsd,
+        ...usage,
+        purpose: "agent_chat",
+        ...(resolved.botId ? { bot_id: resolved.botId } : {}),
+      },
+    });
+  };
+
+  if (stream) {
+    const encoder = new TextEncoder();
+    const sse = new ReadableStream({
+      async start(controller) {
+        const send = (event: string, data: unknown) => {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        };
+        send("user", { userMessage: userMsg });
+        try {
+          const reply = await streamTextForAgent(
+            modelCfg,
+            systemPrompt,
+            userPrompt,
+            (delta) => send("delta", { text: delta }),
+            recordUsage,
+          );
+          const { data: insertedAssistantMsg } = missingChatTable
+            ? { data: null }
+            : await supabase
+                .from("agent_messages")
+                .insert({
+                  business_id: business.id,
+                  agent_key: resolved.agentKey,
+                  role: "assistant",
+                  content: reply,
+                })
+                .select()
+                .single();
+          const assistantMsg = insertedAssistantMsg ?? {
+            id: `local-assistant-${Date.now()}`,
+            role: "assistant" as const,
+            content: reply,
+            created_at: new Date().toISOString(),
+          };
+          if (missingChatTable) {
+            appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
+          }
+          send("done", { userMessage: userMsg, assistantMessage: assistantMsg });
+        } catch (err) {
+          send("error", { error: err instanceof Error ? err.message : "Agent model call failed" });
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(sse, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  }
+
   let reply: string;
   try {
-    reply = await generateTextForAgent(
-      modelCfg,
-      `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`,
-      historyText
-        ? `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`
-        : `Founder says: ${message}\n\nRespond concisely and helpfully.`,
-      async (costUsd, usage) => {
-        await supabase.from("events").insert({
-          business_id: business.id,
-          agent: resolved.agent,
-          type: "llm_call",
-          payload: {
-            cost_usd: costUsd,
-            ...usage,
-            purpose: "agent_chat",
-            ...(resolved.botId ? { bot_id: resolved.botId } : {}),
-          },
-        });
-      },
-    );
+    reply = await generateTextForAgent(modelCfg, systemPrompt, userPrompt, recordUsage);
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Agent model call failed" },
