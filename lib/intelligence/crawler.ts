@@ -20,6 +20,8 @@ export type CrawledPage = {
   http_status?: number;
   title?: string;
   meta_description?: string;
+  og?: { title?: string; description?: string; type?: string };
+  json_ld?: Array<Record<string, unknown>>;
   headings?: string[];
   text_excerpt?: string;
   word_count?: number;
@@ -28,6 +30,7 @@ export type CrawledPage = {
 
 export type CrawlSummary = {
   start_url: string;
+  sitemap_urls_found: number;
   pages_crawled: number;
   pages_blocked: number;
   pages: CrawledPage[];
@@ -72,9 +75,39 @@ export function robotsTxtAllows(pathname: string, disallowedPrefixes: string[]):
   return true;
 }
 
+export function parseSitemapUrls(xml: string, origin: string, limit = 10): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const locRe = /<loc>([\s\S]*?)<\/loc>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = locRe.exec(xml)) !== null) {
+    const raw = m[1].trim();
+    try {
+      const u = new URL(raw);
+      if (u.origin === origin && !/\.(xml|gz|png|jpg|jpeg|webp|pdf)$/i.test(u.pathname)) {
+        const norm = u.toString();
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          urls.push(norm);
+        }
+      }
+    } catch {
+      // ignore invalid loc
+    }
+  }
+  // Prioritize high-signal marketing/product pages first
+  urls.sort((a, b) => {
+    const hi = (u: string) => (/\/(pricing|features|product|solutions|about|docs|blog)\b/i.test(u) ? 0 : 1);
+    return hi(a) - hi(b);
+  });
+  return urls.slice(0, limit);
+}
+
 export function extractPageSummary(url: string, html: string): {
   title: string;
   meta_description: string;
+  og: { title?: string; description?: string; type?: string };
+  json_ld: Array<Record<string, unknown>>;
   headings: string[];
   text_excerpt: string;
   word_count: number;
@@ -87,6 +120,35 @@ export function extractPageSummary(url: string, html: string): {
     html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ??
     html.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["'][^>]*>/i);
   const meta_description = (metaMatch?.[1] ?? "").replace(/\s+/g, " ").trim();
+
+  const readMetaProp = (prop: string) => {
+    const re1 = new RegExp(`<meta[^>]+property=["']${prop}["'][^>]+content=["']([\\s\\S]*?)["'][^>]*>`, "i");
+    const re2 = new RegExp(`<meta[^>]+content=["']([\\s\\S]*?)["'][^>]+property=["']${prop}["'][^>]*>`, "i");
+    return (html.match(re1)?.[1] ?? html.match(re2)?.[1] ?? "").replace(/\s+/g, " ").trim() || undefined;
+  };
+  const og = {
+    title: readMetaProp("og:title"),
+    description: readMetaProp("og:description"),
+    type: readMetaProp("og:type"),
+  };
+
+  const json_ld: Array<Record<string, unknown>> = [];
+  const ldRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ldm: RegExpExecArray | null;
+  while ((ldm = ldRe.exec(html)) !== null && json_ld.length < 5) {
+    try {
+      const parsed = JSON.parse(ldm[1].trim()) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === "object" && json_ld.length < 5) json_ld.push(item as Record<string, unknown>);
+        }
+      } else if (parsed && typeof parsed === "object") {
+        json_ld.push(parsed as Record<string, unknown>);
+      }
+    } catch {
+      // ignore invalid JSON-LD
+    }
+  }
 
   const headings: string[] = [];
   const headingRe = /<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi;
@@ -129,6 +191,8 @@ export function extractPageSummary(url: string, html: string): {
   return {
     title,
     meta_description,
+    og,
+    json_ld,
     headings,
     text_excerpt: stripped.slice(0, 4000),
     word_count: words.length,
@@ -167,6 +231,27 @@ export async function crawlWebsite(opts: {
   const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
   const visited = new Set<string>([startUrl]);
   const pages: CrawledPage[] = [];
+
+  // 2. Seed high-signal URLs from sitemap.xml (if present)
+  let sitemapUrlsFound = 0;
+  try {
+    const smRes = await fetch(`${origin}/sitemap.xml`, {
+      headers: { "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (smRes.ok) {
+      const smUrls = parseSitemapUrls(await smRes.text(), origin, maxPages);
+      sitemapUrlsFound = smUrls.length;
+      for (const u of smUrls) {
+        if (!visited.has(u) && queue.length < maxPages) {
+          visited.add(u);
+          queue.push({ url: u, depth: 1 });
+        }
+      }
+    }
+  } catch {
+    // ignore missing sitemap.xml
+  }
 
   while (queue.length > 0 && pages.length < maxPages) {
     const current = queue.shift()!;
@@ -209,6 +294,8 @@ export async function crawlWebsite(opts: {
         http_status: res.status,
         title: extracted.title,
         meta_description: extracted.meta_description,
+        og: extracted.og,
+        json_ld: extracted.json_ld,
         headings: extracted.headings,
         text_excerpt: extracted.text_excerpt,
         word_count: extracted.word_count,
@@ -222,6 +309,9 @@ export async function crawlWebsite(opts: {
           }
         }
       }
+      if (queue.length > 0 && pages.length < maxPages) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
     } catch (err) {
       pages.push({
         url: current.url,
@@ -233,6 +323,7 @@ export async function crawlWebsite(opts: {
 
   return {
     start_url: startUrl,
+    sitemap_urls_found: sitemapUrlsFound,
     pages_crawled: pages.filter((p) => p.status === "ok").length,
     pages_blocked: pages.filter((p) => p.status === "blocked_by_challenge" || p.status === "disallowed_by_robots").length,
     pages,
