@@ -174,13 +174,25 @@ export async function runDeptTask(taskId: string) {
     }
     const knowledge = knowledgeText(hits);
     const { dept: runDept, mcp } = await deptWithMcp(task.agent, businessId);
-    const action = await chooseAction(runDept, task.description, lessonsText, companyText, knowledge, async (costUsd, usage) => {
+    const botId = typeof task.bot_id === "string" && task.bot_id ? task.bot_id : null;
+    let effectiveDescription = task.description;
+    if (botId && task.agent === "marketing") {
+      const { data: botCfg } = await supabase
+        .from("marketing_bot_configs")
+        .select("display_name, title, system_prompt_override")
+        .eq("business_id", businessId)
+        .eq("bot_id", botId)
+        .maybeSingle();
+      const customNote = botCfg?.system_prompt_override?.trim();
+      effectiveDescription = `[Assigned Bot: ${botCfg?.display_name ?? botId}${customNote ? ` | Instructions: ${customNote}` : ""}]\n${task.description}`;
+    }
+    const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {
       await supabase.from("events").insert({
         business_id: businessId,
         task_id: taskId,
         agent: task.agent,
         type: "llm_call",
-        payload: { cost_usd: costUsd, ...usage, purpose: "choose_action" },
+        payload: { cost_usd: costUsd, ...usage, purpose: "choose_action", ...(botId ? { bot_id: botId } : {}) },
       });
     });
     return await actOnChoice(task, businessId, runDept, mcp, action);

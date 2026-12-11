@@ -3,6 +3,7 @@ import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
 import { runDeptTask, resolveApproval } from "@/lib/agents/department";
 import { planForObjective } from "@/lib/agents/ceo";
+import { sortTasksByPriority } from "@/lib/agents/priority";
 import { approvalDeadline, expireApproval } from "@/lib/policy/approvals";
 
 // STEVE_PLAN.md 3 names Vercel Workflow for task execution: "long-running,
@@ -88,11 +89,24 @@ async function checkAndReplan(taskId: string) {
   }
 }
 
+async function prioritizeTaskIdsStep(taskIds: string[]) {
+  "use step";
+  if (taskIds.length <= 1) return taskIds;
+  const supabase = getSupabase();
+  const { data } = await supabase
+    .from("tasks")
+    .select("id, priority, created_at")
+    .in("id", taskIds);
+  if (!data?.length) return taskIds;
+  return sortTasksByPriority(data).map((t) => t.id);
+}
+
 // Replaces the sequential after() loop that used to run objective's tasks —
-// same order, same "one real claude -p call at a time", now durable.
+// same order, same "one real claude -p call at a time", now durable + priority-ordered.
 export async function runObjectiveWorkflow(objectiveId: string, taskIds: string[]) {
   "use workflow";
-  for (const taskId of taskIds) {
+  const orderedIds = await prioritizeTaskIdsStep(taskIds);
+  for (const taskId of orderedIds) {
     if ((await runTaskStep(taskId)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
     await checkAndReplan(taskId);
   }

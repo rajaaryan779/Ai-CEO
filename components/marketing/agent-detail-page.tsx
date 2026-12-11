@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AgentChatPanel } from "@/components/agent-chat-panel";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
@@ -1084,6 +1085,8 @@ export function AgentDetailPage({
               </p>
             </div>
           </section>
+
+          <AgentChatPanel agentKey={`marketing:${bot.id}`} agentName={bot.display_name} />
 
           <section className="flex-1 rounded-xl border border-border bg-card p-5">
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">Live Runs Log</h2>

@@ -141,6 +141,8 @@ export async function planForObjective(objectiveId: string) {
         agent: t.agent,
         assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
         description: t.description,
+        priority: t.priority ?? "medium",
+        delegated_by: "ceo",
         status: "queued",
         predicted_effect: t.predicted_effect,
       })),

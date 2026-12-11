@@ -1,0 +1,276 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { start } from "workflow/api";
+import { getSupabase } from "@/lib/supabase/server";
+import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { resolveAgentChat } from "@/lib/agents/chat";
+import { TASK_PRIORITIES } from "@/lib/agents/priority";
+import { generateText } from "@/lib/agents/claude-cli";
+import { planForObjective } from "@/lib/agents/ceo";
+import { spendBlockedReason } from "@/lib/policy/budget";
+import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
+
+const PostSchema = z.object({
+  message: z.string().trim().min(1, "Message is required").max(4000),
+  mode: z.enum(["chat", "delegate"]).default("chat"),
+  priority: z.enum(TASK_PRIORITIES).default("medium"),
+  target_bot_id: z.string().trim().max(60).optional(),
+  run_now: z.boolean().default(true),
+});
+
+async function getOrCreateDirectObjective(businessId: string): Promise<string> {
+  const supabase = getSupabase();
+  const { data: existing } = await supabase
+    .from("objectives")
+    .select("id")
+    .eq("business_id", businessId)
+    .eq("text", "Direct Agent Delegations")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existing?.id) return existing.id;
+
+  const { data: created, error } = await supabase
+    .from("objectives")
+    .insert({
+      business_id: businessId,
+      text: "Direct Agent Delegations",
+      target_metric: "tasks_completed",
+      target_value: 10,
+      deadline: new Date(Date.now() + 30 * 864e5).toISOString(),
+      kind: "goal",
+    })
+    .select("id")
+    .single();
+  if (error || !created) throw new Error(error?.message ?? "Failed to create delegation objective");
+  return created.id;
+}
+
+export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
+  const { agentKey } = await context.params;
+  const business = await getPrimaryBusiness();
+  if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
+
+  const resolved = await resolveAgentChat(business.id, agentKey);
+  if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
+
+  const supabase = getSupabase();
+  const [{ data: messages }, tasksRes] = await Promise.all([
+    supabase
+      .from("agent_messages")
+      .select("id, role, content, task_id, priority, metadata, created_at")
+      .eq("business_id", business.id)
+      .eq("agent_key", resolved.agentKey)
+      .order("created_at", { ascending: true })
+      .limit(60),
+    resolved.botId
+      ? supabase
+          .from("tasks")
+          .select("id, description, status, priority, bot_id, created_at, objectives!inner(business_id)")
+          .eq("objectives.business_id", business.id)
+          .eq("agent", resolved.agent)
+          .eq("bot_id", resolved.botId)
+          .order("created_at", { ascending: false })
+          .limit(10)
+      : resolved.agent === "ceo"
+        ? supabase
+            .from("tasks")
+            .select("id, agent, description, status, priority, bot_id, created_at, objectives!inner(business_id)")
+            .eq("objectives.business_id", business.id)
+            .order("created_at", { ascending: false })
+            .limit(10)
+        : supabase
+            .from("tasks")
+            .select("id, description, status, priority, bot_id, created_at, objectives!inner(business_id)")
+            .eq("objectives.business_id", business.id)
+            .eq("agent", resolved.agent)
+            .order("created_at", { ascending: false })
+            .limit(10),
+  ]);
+
+  return NextResponse.json({
+    agent: resolved,
+    messages: messages ?? [],
+    tasks: tasksRes.data ?? [],
+  });
+}
+
+export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+  const { agentKey } = await context.params;
+  const parsed = PostSchema.safeParse(await request.json().catch(() => ({})));
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid chat payload" }, { status: 400 });
+  }
+
+  const business = await getPrimaryBusiness();
+  if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
+
+  const resolved = await resolveAgentChat(business.id, agentKey);
+  if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
+
+  const supabase = getSupabase();
+  const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow } = parsed.data;
+
+  const { data: userMsg, error: userErr } = await supabase
+    .from("agent_messages")
+    .insert({
+      business_id: business.id,
+      agent_key: resolved.agentKey,
+      role: "user",
+      content: message,
+      priority: mode === "delegate" ? priority : null,
+      metadata: { mode, ...(targetBotId ? { target_bot_id: targetBotId } : {}) },
+    })
+    .select()
+    .single();
+  if (userErr) return NextResponse.json({ error: userErr.message }, { status: 500 });
+
+  if (mode === "delegate") {
+    if (business.status === "paused") {
+      return NextResponse.json({ error: "Business is paused — resume it before delegating tasks." }, { status: 400 });
+    }
+    const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
+    if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
+
+    // AI CEO delegation: creates an objective + prioritized plan
+    if (resolved.agent === "ceo") {
+      const { data: objective, error: objErr } = await supabase
+        .from("objectives")
+        .insert({
+          business_id: business.id,
+          text: message,
+          target_metric: "leads_per_week",
+          target_value: 25,
+          deadline: new Date(Date.now() + 7 * 864e5).toISOString(),
+          kind: "goal",
+        })
+        .select()
+        .single();
+      if (objErr || !objective) {
+        return NextResponse.json({ error: objErr?.message ?? "Failed to create objective" }, { status: 500 });
+      }
+
+      const tasks = await planForObjective(objective.id);
+      if (priority === "critical" || priority === "high") {
+        await supabase
+          .from("tasks")
+          .update({ priority })
+          .in("id", tasks.map((t) => t.id));
+      }
+
+      if (runNow && tasks.length > 0) {
+        await start(runObjectiveWorkflow, [objective.id, tasks.map((t) => t.id)]);
+      }
+
+      const { data: assistantMsg } = await supabase
+        .from("agent_messages")
+        .insert({
+          business_id: business.id,
+          agent_key: resolved.agentKey,
+          role: "assistant",
+          task_id: tasks[0]?.id ?? null,
+          priority,
+          content: `Planned ${tasks.length} ${priority.toUpperCase()} priority task(s) for "${message}"${runNow ? " and started execution." : " (queued)."}`,
+          metadata: { objective_id: objective.id, task_ids: tasks.map((t) => t.id) },
+        })
+        .select()
+        .single();
+
+      return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg, tasks });
+    }
+
+    // Marketing Head / Individual Bot / Department delegation
+    const effectiveAgent = resolved.agent === "cfo" || resolved.agent === "coo" || resolved.agent === "chief_of_staff"
+      ? "marketing"
+      : resolved.agent;
+    const effectiveBotId = resolved.botId || targetBotId || null;
+    const objectiveId = await getOrCreateDirectObjective(business.id);
+
+    const { data: task, error: taskErr } = await supabase
+      .from("tasks")
+      .insert({
+        objective_id: objectiveId,
+        agent: effectiveAgent,
+        bot_id: effectiveBotId,
+        delegated_by: resolved.agent === "marketing" ? "marketing_head" : "founder",
+        description: message,
+        priority,
+        status: "queued",
+      })
+      .select()
+      .single();
+
+    if (taskErr || !task) {
+      return NextResponse.json({ error: taskErr?.message ?? "Failed to create task" }, { status: 500 });
+    }
+
+    if (runNow) {
+      await start(runSingleTaskWorkflow, [task.id]);
+    }
+
+    const targetLabel = effectiveBotId ? `→ ${effectiveBotId}` : "";
+    const { data: assistantMsg } = await supabase
+      .from("agent_messages")
+      .insert({
+        business_id: business.id,
+        agent_key: resolved.agentKey,
+        role: "assistant",
+        task_id: task.id,
+        priority,
+        content: `Accepted [${priority.toUpperCase()}] task ${targetLabel}: "${message}"${runNow ? " — running now." : " — queued."}`,
+        metadata: { task_id: task.id, bot_id: effectiveBotId },
+      })
+      .select()
+      .single();
+
+    return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg, task });
+  }
+
+  // Standard 1-on-1 Chat mode
+  const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
+  if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
+
+  const { data: history } = await supabase
+    .from("agent_messages")
+    .select("role, content")
+    .eq("business_id", business.id)
+    .eq("agent_key", resolved.agentKey)
+    .order("created_at", { ascending: false })
+    .limit(12);
+
+  const historyText = (history ?? [])
+    .reverse()
+    .map((m) => `${m.role === "user" ? "Founder" : resolved.displayName}: ${m.content}`)
+    .join("\n");
+
+  const reply = await generateText(
+    `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`,
+    `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`,
+    async (costUsd, usage) => {
+      await supabase.from("events").insert({
+        business_id: business.id,
+        agent: resolved.agent,
+        type: "llm_call",
+        payload: {
+          cost_usd: costUsd,
+          ...usage,
+          purpose: "agent_chat",
+          ...(resolved.botId ? { bot_id: resolved.botId } : {}),
+        },
+      });
+    },
+  );
+
+  const { data: assistantMsg } = await supabase
+    .from("agent_messages")
+    .insert({
+      business_id: business.id,
+      agent_key: resolved.agentKey,
+      role: "assistant",
+      content: reply,
+    })
+    .select()
+    .single();
+
+  return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg });
+}

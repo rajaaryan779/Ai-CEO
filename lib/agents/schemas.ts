@@ -9,7 +9,7 @@ export const PlanSchema = z.object({
         // Only for agent "human": the team member's name.
         assignee: z.string().optional(),
         description: z.string().describe("A concrete, single action for the agent to take"),
-        priority: z.enum(["low", "medium", "high"]),
+        priority: z.enum(["critical", "high", "medium", "low"]),
         predicted_effect: z.object({
           metric: z.string(),
           expected_delta: z.number(),

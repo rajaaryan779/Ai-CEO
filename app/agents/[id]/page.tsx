@@ -13,6 +13,8 @@ import { Sparkline } from "@/components/sparkline";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { AgentIcon, AgentStatus } from "@/components/agent-chip";
+import { AgentChatPanel } from "@/components/agent-chat-panel";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { MarketingOffice } from "@/components/marketing-office";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
 import { RunExecutivesButton } from "@/components/run-executives-button";
@@ -232,6 +234,13 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           </div>
           <Stat label="Model spend" value={`$${spend.toFixed(2)}`} sub={tokens ? `${formatTokens(tokens)} tokens` : undefined} />
         </dl>
+
+        <AgentChatPanel
+          agentKey={id}
+          agentName={id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name}
+          canDelegateToBots={id === "marketing"}
+          botOptions={id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : []}
+        />
 
         {id === "marketing" && (
           <MarketingOffice
