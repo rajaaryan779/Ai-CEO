@@ -50,6 +50,7 @@ export function AgentChatPanel({
   const [priority, setPriority] = useState<Priority>("medium");
   const [targetBotId, setTargetBotId] = useState<string>("");
   const [input, setInput] = useState("");
+  const [attachedContext, setAttachedContext] = useState<{ label: string; content: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState<string>("");
   const [waitingReply, setWaitingReply] = useState(false);
@@ -79,6 +80,17 @@ export function AgentChatPanel({
       active = false;
     };
   }, [agentKey]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ label: string; content: string }>).detail;
+      if (detail?.label && detail?.content) {
+        setAttachedContext(detail);
+      }
+    };
+    window.addEventListener("aiceo:attach-context", handler);
+    return () => window.removeEventListener("aiceo:attach-context", handler);
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -118,10 +130,12 @@ export function AgentChatPanel({
           mode,
           priority,
           stream: useStream,
+          ...(attachedContext ? { attached_context: attachedContext.content } : {}),
           ...(canDelegateToBots && mode === "delegate" && targetBotId ? { target_bot_id: targetBotId } : {}),
           run_now: true,
         }),
       });
+      setAttachedContext(null);
 
       const contentType = res.headers.get("content-type") ?? "";
       if (useStream && res.ok && contentType.includes("text/event-stream") && res.body) {
@@ -353,6 +367,21 @@ export function AgentChatPanel({
                 ))}
               </select>
             )}
+          </div>
+        )}
+
+        {attachedContext && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px]">
+            <span className="truncate font-medium text-primary">
+              Attached: {attachedContext.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAttachedContext(null)}
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              ×
+            </button>
           </div>
         )}
 

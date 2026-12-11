@@ -61,6 +61,7 @@ import { KpiValue } from "@/components/kpi-value";
 import { AgentChip, Spectrum } from "@/components/agent-chip";
 import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
+import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 
 // For these, a rise is bad news.
 const LOWER_IS_BETTER = new Set<string>([]);
@@ -533,6 +534,14 @@ export default async function Home() {
               <Scale className="size-4" aria-hidden />
               Decisions
             </TabsTrigger>
+            <TabsTrigger value="documents" className="gap-1.5">
+              <BookOpen className="size-4" aria-hidden />
+              Documents
+            </TabsTrigger>
+            <TabsTrigger value="media" className="gap-1.5">
+              <Megaphone className="size-4" aria-hidden />
+              Media
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="tasks">
             <MotionPanel>
@@ -547,6 +556,16 @@ export default async function Home() {
           <TabsContent value="decisions">
             <MotionPanel>
               <DecisionLog items={decisionLog} />
+            </MotionPanel>
+          </TabsContent>
+          <TabsContent value="documents">
+            <MotionPanel>
+              <AgentAssetsPanel mode="documents" showFilters />
+            </MotionPanel>
+          </TabsContent>
+          <TabsContent value="media">
+            <MotionPanel>
+              <AgentAssetsPanel mode="media" showFilters />
             </MotionPanel>
           </TabsContent>
         </Tabs>

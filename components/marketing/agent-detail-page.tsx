@@ -24,6 +24,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AgentChatPanel } from "@/components/agent-chat-panel";
+import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
@@ -1084,6 +1085,17 @@ export function AgentDetailPage({
                 <span className="font-medium text-foreground">Outputs:</span> {bot.outputs}
               </p>
             </div>
+          </section>
+
+          <section className="rounded-xl border border-border bg-card p-5">
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">
+              Documents, Media &amp; Work Notifications
+            </h2>
+            <AgentAssetsPanel
+              mode="both"
+              fixedAgentKey={`marketing:${bot.id}`}
+              allowAskAgent
+            />
           </section>
 
           <AgentChatPanel agentKey={`marketing:${bot.id}`} agentName={bot.display_name} />

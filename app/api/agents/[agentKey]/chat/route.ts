@@ -19,6 +19,7 @@ import {
 import { planForObjective } from "@/lib/agents/ceo";
 import { webSearch } from "@/lib/intelligence/web-search";
 import { crawlWebsite } from "@/lib/intelligence/crawler";
+import { listDeliverables } from "@/lib/intelligence/deliverables";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
@@ -28,6 +29,7 @@ const PostSchema = z.object({
   mode: z.enum(["chat", "delegate"]).default("chat"),
   priority: z.enum(TASK_PRIORITIES).default("medium"),
   target_bot_id: z.string().trim().max(60).optional(),
+  attached_context: z.string().trim().max(8000).optional(),
   run_now: z.boolean().default(true),
   stream: z.boolean().default(false),
 });
@@ -137,7 +139,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
 
   const supabase = getSupabase();
-  const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow, stream } = parsed.data;
+  const { message, mode, priority, target_bot_id: targetBotId, attached_context: attachedContext, run_now: runNow, stream } = parsed.data;
 
   // Check if agent_messages table exists & get/rotate active session for chat mode
   const modelCfg = await resolveAgentModelConfig(business.id, resolved.agentKey);
@@ -391,8 +393,36 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     }
   }
 
+  // Include attached doc/media context + top available documents/deliverables so every agent can interact with them
+  const assetBlocks: string[] = [];
+  if (attachedContext) {
+    assetBlocks.push(`[ATTACHED ASSET CONTEXT]\n${attachedContext}`);
+  }
+  const [{ data: recentDocs }, deliverables] = await Promise.all([
+    supabase
+      .from("documents")
+      .select("title, kind, body")
+      .eq("business_id", business.id)
+      .order("updated_at", { ascending: false })
+      .limit(3),
+    Promise.resolve(listDeliverables().slice(0, 4)),
+  ]);
+  if (recentDocs?.length) {
+    assetBlocks.push(
+      `[AVAILABLE DOCUMENTS]\n` +
+        recentDocs.map((d) => `- ${d.title} (${d.kind}): ${String(d.body ?? "").slice(0, 400)}`).join("\n"),
+    );
+  }
+  if (deliverables.length) {
+    assetBlocks.push(
+      `[STORED DELIVERABLE FILES]\n` +
+        deliverables.map((f) => `- ${f.filename} (${f.format.toUpperCase()}, ${f.download_url})`).join("\n"),
+    );
+  }
+
   const memoryBlock = formatCompactedMemory(activeSession.compacted_summary);
-  const dynamicContext = [memoryBlock, liveResearchContext].filter(Boolean).join("\n\n") || undefined;
+  const dynamicContext =
+    [memoryBlock, liveResearchContext, ...assetBlocks].filter(Boolean).join("\n\n") || undefined;
   const promptPayload: PromptPayload = {
     staticSystem,
     dynamicContext,

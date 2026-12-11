@@ -15,6 +15,7 @@ import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { AgentIcon, AgentStatus } from "@/components/agent-chip";
 import { AgentChatPanel } from "@/components/agent-chat-panel";
 import { AgentCredentialsCard } from "@/components/agent-credentials-card";
+import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { MarketingOffice } from "@/components/marketing-office";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
@@ -191,7 +192,15 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
               <p className="text-muted-foreground">{agent.role}</p>
             </div>
             {agent.executive && id !== "ceo" && <RunExecutivesButton />}
-            {id === "marketing" && (
+            <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+        />
+
+        {id === "marketing" && (
               <RunExecutivesButton
                 endpoint="/api/marketing/review"
                 label="Run weekly review"
@@ -248,6 +257,14 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             agentName={id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name}
           />
         </div>
+
+        <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+        />
 
         {id === "marketing" && (
           <MarketingOffice
