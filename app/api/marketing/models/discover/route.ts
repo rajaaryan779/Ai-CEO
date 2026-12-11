@@ -4,6 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
+import { getLocalSecret } from "@/lib/agents/local-store";
 
 const DiscoverSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -41,7 +42,21 @@ export async function POST(request: Request) {
         }
       }
     } catch {
-      // Service role key not configured; continue with supplied credentials or fallback
+      // Service role key not configured; continue with local fallback
+    }
+    if (!apiKey || (!endpointUrl && parsed.data.provider === "custom")) {
+      try {
+        const business = await getPrimaryBusiness();
+        if (business) {
+          const local = getLocalSecret(business.id, normalizeSecretLookupKey(parsed.data.bot_id));
+          if (local) {
+            if (!apiKey) apiKey = local.api_key_secret;
+            if (!endpointUrl && local.endpoint_url) endpointUrl = local.endpoint_url;
+          }
+        }
+      } catch {
+        // ignore
+      }
     }
   }
 

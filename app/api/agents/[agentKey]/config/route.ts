@@ -4,6 +4,7 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
+import { getLocalSecret } from "@/lib/agents/local-store";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
 
 export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
@@ -41,6 +42,17 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
     }
   } catch {
     // ignore if service role is unavailable
+  }
+
+  if (!secret) {
+    const local = getLocalSecret(business.id, lookupId);
+    if (local) {
+      secret = {
+        provider: local.provider,
+        api_key_masked: local.api_key_masked,
+        endpoint_url: local.endpoint_url,
+      };
+    }
   }
 
   return NextResponse.json({

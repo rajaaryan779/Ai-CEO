@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getServiceSupabase } from "@/lib/supabase/admin";
 import { generateJson as cliGenerateJson, generateText as cliGenerateText, type TokenUsage, type UsageCallback } from "@/lib/agents/claude-cli";
 import { chatEndpointFor, normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
+import { getLocalSecret } from "@/lib/agents/local-store";
 import type { SecretProvider } from "@/lib/marketing/model-discovery";
 
 export { chatEndpointFor, normalizeSecretLookupKey };
@@ -55,7 +56,16 @@ export async function resolveAgentModelConfig(businessId: string, agentKey: stri
       secretEndpoint = (sec.endpoint_url as string | null) ?? null;
     }
   } catch {
-    // service role key missing or invalid; fall back to claude_local
+    // service role key missing or invalid; fall back to local store
+  }
+
+  if (!apiKey) {
+    const local = getLocalSecret(businessId, lookupId);
+    if (local) {
+      secretProvider = (local.provider as SecretProvider) ?? null;
+      apiKey = local.api_key_secret;
+      secretEndpoint = local.endpoint_url;
+    }
   }
 
   const adapterType = (cfg?.adapter_type as string) || "claude_local";

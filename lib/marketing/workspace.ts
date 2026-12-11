@@ -13,6 +13,7 @@ import { budgetPoliciesFor, spendCentsInWindow, todaySpendUsd } from "@/lib/poli
 import type { BudgetPolicyRecord } from "@/lib/policy/budget-math";
 import { servesDepartment } from "@/lib/mcp/names";
 import { normalizeKnowledgeScope, type KnowledgeScope } from "@/lib/marketing/rag";
+import { listLocalSecrets } from "@/lib/agents/local-store";
 
 export type MergedMarketingBot = MarketingBotDef & {
   display_name: string;
@@ -75,6 +76,13 @@ export async function getPrimaryBusiness() {
 
 async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>> {
   const map = new Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>();
+  for (const [botId, rec] of listLocalSecrets(businessId)) {
+    map.set(botId, {
+      provider: rec.provider,
+      api_key_masked: rec.api_key_masked,
+      endpoint_url: rec.endpoint_url,
+    });
+  }
   try {
     const svc = getServiceSupabase();
     const { data, error } = await svc

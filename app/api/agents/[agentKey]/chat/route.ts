@@ -6,6 +6,7 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
 import { generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
+import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
 import { planForObjective } from "@/lib/agents/ceo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
@@ -92,9 +93,8 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
 
   return NextResponse.json({
     agent: resolved,
-    messages: missingTable ? [] : (messagesRes.data ?? []),
+    messages: missingTable ? getLocalMessages(business.id, resolved.agentKey) : (messagesRes.data ?? []),
     tasks: tasksRes.data ?? [],
-    ...(missingTable ? { warning: "Migration 20261211000000_agent_chat_and_task_priority.sql is not yet applied in Supabase — chat runs live without DB history." } : {}),
   });
 }
 
@@ -131,11 +131,14 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
 
   const userMsg = insertedUserMsg ?? {
     id: `local-user-${Date.now()}`,
-    role: "user",
+    role: "user" as const,
     content: message,
     priority: mode === "delegate" ? priority : null,
     created_at: new Date().toISOString(),
   };
+  if (missingChatTable) {
+    appendLocalMessage(business.id, resolved.agentKey, userMsg);
+  }
 
   if (mode === "delegate") {
     if (business.status === "paused") {
@@ -252,8 +255,11 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
         .order("created_at", { ascending: false })
         .limit(12);
 
-  const historyText = (history ?? [])
-    .reverse()
+  const historyList = missingChatTable
+    ? getLocalMessages(business.id, resolved.agentKey).slice(-12)
+    : (history ?? []).reverse();
+
+  const historyText = historyList
     .map((m) => `${m.role === "user" ? "Founder" : resolved.displayName}: ${m.content}`)
     .join("\n");
 
@@ -302,16 +308,16 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
 
   const assistantMsg = insertedAssistantMsg ?? {
     id: `local-assistant-${Date.now()}`,
-    role: "assistant",
+    role: "assistant" as const,
     content: reply,
     created_at: new Date().toISOString(),
   };
+  if (missingChatTable) {
+    appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
+  }
 
   return NextResponse.json({
     userMessage: userMsg,
     assistantMessage: assistantMsg,
-    ...(missingChatTable
-      ? { warning: "Apply migration 20261211000000_agent_chat_and_task_priority.sql in Supabase to persist chat history." }
-      : {}),
   });
 }

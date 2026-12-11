@@ -5,6 +5,7 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
 import { discoverModels } from "@/lib/marketing/model-discovery";
+import { deleteLocalSecret, setLocalSecret } from "@/lib/agents/local-store";
 
 const SecretUpsertSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -39,50 +40,60 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
 
   const lookupId = normalizeSecretLookupKey(resolved.agentKey);
-  let svc;
-  try {
-    svc = getServiceSupabase();
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "SUPABASE_SERVICE_ROLE_KEY is required" },
-      { status: 500 },
-    );
-  }
-
   const api_key_masked = maskApiKey(parsed.data.api_key);
   const endpoint_url = parsed.data.endpoint_url?.trim() || null;
+  const nowIso = new Date().toISOString();
+  let storage: "supabase" | "local" = "supabase";
 
-  let { error } = await svc.from("bot_secrets").upsert(
-    {
-      business_id: business.id,
-      bot_id: lookupId,
-      provider: parsed.data.provider,
-      api_key_masked,
-      api_key_secret: parsed.data.api_key,
-      endpoint_url,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "business_id,bot_id" },
-  );
-
-  // Backward-compat if migration 20261210010000 (endpoint_url column) hasn't been applied yet
-  if (error && /endpoint_url/i.test(error.message)) {
-    const retry = await svc.from("bot_secrets").upsert(
+  try {
+    const svc = getServiceSupabase();
+    let { error } = await svc.from("bot_secrets").upsert(
       {
         business_id: business.id,
         bot_id: lookupId,
         provider: parsed.data.provider,
         api_key_masked,
         api_key_secret: parsed.data.api_key,
-        updated_at: new Date().toISOString(),
+        endpoint_url,
+        updated_at: nowIso,
       },
       { onConflict: "business_id,bot_id" },
     );
-    error = retry.error;
-  }
 
-  if (error) {
-    return NextResponse.json({ error: formatSupabaseSecretError(error.message) }, { status: 500 });
+    if (error && /endpoint_url/i.test(error.message)) {
+      const retry = await svc.from("bot_secrets").upsert(
+        {
+          business_id: business.id,
+          bot_id: lookupId,
+          provider: parsed.data.provider,
+          api_key_masked,
+          api_key_secret: parsed.data.api_key,
+          updated_at: nowIso,
+        },
+        { onConflict: "business_id,bot_id" },
+      );
+      error = retry.error;
+    }
+
+    if (error) {
+      storage = "local";
+      setLocalSecret(business.id, lookupId, {
+        provider: parsed.data.provider,
+        api_key_masked,
+        api_key_secret: parsed.data.api_key,
+        endpoint_url,
+        updated_at: nowIso,
+      });
+    }
+  } catch {
+    storage = "local";
+    setLocalSecret(business.id, lookupId, {
+      provider: parsed.data.provider,
+      api_key_masked,
+      api_key_secret: parsed.data.api_key,
+      endpoint_url,
+      updated_at: nowIso,
+    });
   }
 
   const discovery = await discoverModels({
@@ -96,6 +107,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     provider: parsed.data.provider,
     api_key_masked,
     endpoint_url,
+    storage,
     discovery,
   });
 }
@@ -109,19 +121,12 @@ export async function DELETE(_request: Request, context: { params: Promise<{ age
   if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
 
   const lookupId = normalizeSecretLookupKey(resolved.agentKey);
+  deleteLocalSecret(business.id, lookupId);
   try {
     const svc = getServiceSupabase();
-    const { error } = await svc
-      .from("bot_secrets")
-      .delete()
-      .eq("business_id", business.id)
-      .eq("bot_id", lookupId);
-    if (error) return NextResponse.json({ error: formatSupabaseSecretError(error.message) }, { status: 500 });
-    return NextResponse.json({ deleted: true });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "SUPABASE_SERVICE_ROLE_KEY is required" },
-      { status: 500 },
-    );
+    await svc.from("bot_secrets").delete().eq("business_id", business.id).eq("bot_id", lookupId);
+  } catch {
+    // local delete already succeeded
   }
+  return NextResponse.json({ deleted: true });
 }
