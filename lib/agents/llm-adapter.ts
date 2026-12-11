@@ -1,0 +1,240 @@
+import type { ZodType } from "zod";
+import { getSupabase } from "@/lib/supabase/server";
+import { getServiceSupabase } from "@/lib/supabase/admin";
+import { generateJson as cliGenerateJson, generateText as cliGenerateText, type TokenUsage, type UsageCallback } from "@/lib/agents/claude-cli";
+import { chatEndpointFor, normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
+import type { SecretProvider } from "@/lib/marketing/model-discovery";
+
+export { chatEndpointFor, normalizeSecretLookupKey };
+
+export type ResolvedAgentModel = {
+  agentKey: string;
+  adapterType: string;
+  provider: SecretProvider;
+  modelId: string | null;
+  modelTier: "haiku" | "sonnet" | "opus";
+  endpointUrl: string | null;
+  apiKey: string | null;
+  customHeaders: Record<string, string>;
+  systemPromptOverride: string | null;
+  timeoutSec: number;
+};
+
+const TIER_TO_ANTHROPIC: Record<"haiku" | "sonnet" | "opus", string> = {
+  haiku: "claude-haiku-4-5-20251001",
+  sonnet: "claude-sonnet-4-6",
+  opus: "claude-opus-4-6",
+};
+
+export async function resolveAgentModelConfig(businessId: string, agentKey: string): Promise<ResolvedAgentModel> {
+  const lookupId = normalizeSecretLookupKey(agentKey);
+  const supabase = getSupabase();
+
+  const { data: cfg } = await supabase
+    .from("marketing_bot_configs")
+    .select("adapter_type, model_tier, model_id, endpoint_url, custom_headers, system_prompt_override, timeout_sec")
+    .eq("business_id", businessId)
+    .eq("bot_id", lookupId)
+    .maybeSingle();
+
+  let secretProvider: SecretProvider | null = null;
+  let apiKey: string | null = null;
+  let secretEndpoint: string | null = null;
+
+  try {
+    const svc = getServiceSupabase();
+    const { data: sec } = await svc
+      .from("bot_secrets")
+      .select("provider, api_key_secret, endpoint_url")
+      .eq("business_id", businessId)
+      .eq("bot_id", lookupId)
+      .maybeSingle();
+    if (sec) {
+      secretProvider = (sec.provider as SecretProvider) ?? null;
+      apiKey = (sec.api_key_secret as string) ?? null;
+      secretEndpoint = (sec.endpoint_url as string | null) ?? null;
+    }
+  } catch {
+    // service role key missing or invalid; fall back to claude_local
+  }
+
+  const adapterType = (cfg?.adapter_type as string) || "claude_local";
+  const provider: SecretProvider =
+    secretProvider ??
+    (adapterType === "openai_api"
+      ? "openai"
+      : adapterType === "openrouter"
+        ? "openrouter"
+        : adapterType === "gemini_api"
+          ? "gemini"
+          : adapterType === "nvidia_api"
+            ? "nvidia"
+            : adapterType === "deepseek_api"
+              ? "deepseek"
+              : adapterType === "custom_http"
+                ? "custom"
+                : "anthropic");
+
+  return {
+    agentKey,
+    adapterType,
+    provider,
+    modelId: (cfg?.model_id as string | null) ?? null,
+    modelTier: ((cfg?.model_tier as "haiku" | "sonnet" | "opus") ?? "sonnet"),
+    endpointUrl: (cfg?.endpoint_url as string | null) ?? secretEndpoint ?? null,
+    apiKey,
+    customHeaders: ((cfg?.custom_headers as Record<string, string>) ?? {}),
+    systemPromptOverride: (cfg?.system_prompt_override as string | null) ?? null,
+    timeoutSec: Math.min(3600, Math.max(10, Number(cfg?.timeout_sec ?? 120))),
+  };
+}
+
+async function callProviderText(
+  cfg: ResolvedAgentModel,
+  system: string,
+  prompt: string,
+): Promise<{ text: string; usage: TokenUsage; costUsd: number }> {
+  const apiKey = cfg.apiKey?.trim() ?? "";
+  const model = cfg.modelId?.trim() || TIER_TO_ANTHROPIC[cfg.modelTier] || "claude-sonnet-4-6";
+  const signal = AbortSignal.timeout(cfg.timeoutSec * 1000);
+
+  if (cfg.provider === "gemini") {
+    const base = chatEndpointFor("gemini", cfg.endpointUrl);
+    const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(err.error?.message ?? `Gemini HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+    };
+    const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+    const input = json.usageMetadata?.promptTokenCount ?? 0;
+    const output = json.usageMetadata?.candidatesTokenCount ?? 0;
+    return {
+      text: text.trim(),
+      costUsd: 0,
+      usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
+    };
+  }
+
+  if (cfg.provider === "anthropic") {
+    const url = chatEndpointFor("anthropic", cfg.endpointUrl);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 2048,
+        system,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as {
+      content?: Array<{ text?: string }>;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
+    const text = json.content?.map((c) => c.text ?? "").join("") ?? "";
+    const input = json.usage?.input_tokens ?? 0;
+    const output = json.usage?.output_tokens ?? 0;
+    return {
+      text: text.trim(),
+      costUsd: 0,
+      usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
+    };
+  }
+
+  // OpenAI-compatible (openai, nvidia, deepseek, openrouter, custom)
+  const url = chatEndpointFor(cfg.provider, cfg.endpointUrl);
+  if (!url) throw new Error("Custom endpoint URL is missing");
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...cfg.customHeaders,
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+    }),
+    signal,
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
+    throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  };
+  const text = json.choices?.[0]?.message?.content ?? "";
+  const input = json.usage?.prompt_tokens ?? 0;
+  const output = json.usage?.completion_tokens ?? 0;
+  return {
+    text: text.trim(),
+    costUsd: 0,
+    usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
+  };
+}
+
+export async function generateTextForAgent(
+  cfg: ResolvedAgentModel | null,
+  system: string,
+  prompt: string,
+  onUsage?: UsageCallback,
+): Promise<string> {
+  if (cfg && cfg.apiKey && cfg.adapterType !== "claude_local") {
+    try {
+      const res = await callProviderText(cfg, system, prompt);
+      await onUsage?.(res.costUsd, res.usage);
+      return res.text;
+    } catch (err) {
+      // Fall back to claude_local only if primary fails and claude CLI is available
+      console.warn(`[llm-adapter] primary ${cfg.provider}/${cfg.modelId ?? cfg.modelTier} failed:`, err);
+      throw err;
+    }
+  }
+  return cliGenerateText(system, prompt, onUsage);
+}
+
+export async function generateJsonForAgent<T>(
+  cfg: ResolvedAgentModel | null,
+  schema: ZodType<T>,
+  system: string,
+  prompt: string,
+  onUsage?: UsageCallback,
+): Promise<T> {
+  if (cfg && cfg.apiKey && cfg.adapterType !== "claude_local") {
+    const fullSystem = `${system}\n\nRespond with ONLY valid JSON (no markdown code fences, no commentary before or after).`;
+    const res = await callProviderText(cfg, fullSystem, prompt);
+    await onUsage?.(res.costUsd, res.usage);
+    const cleaned = res.text.trim().replace(/^```(?:json)?/, "").replace(/```$/, "").trim();
+    return schema.parse(JSON.parse(cleaned));
+  }
+  return cliGenerateJson(schema, system, prompt, onUsage);
+}

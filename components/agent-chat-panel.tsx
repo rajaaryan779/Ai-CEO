@@ -45,6 +45,7 @@ export function AgentChatPanel({
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -52,10 +53,11 @@ export function AgentChatPanel({
     setLoading(true);
     fetch(`/api/agents/${encodeURIComponent(agentKey)}/chat`)
       .then((r) => r.json())
-      .then((json: { messages?: ChatMessage[] }) => {
+      .then((json: { messages?: ChatMessage[]; warning?: string }) => {
         if (active && Array.isArray(json.messages)) {
           setMessages(json.messages);
         }
+        if (active && json.warning) setWarning(json.warning);
       })
       .catch(() => {})
       .finally(() => {
@@ -95,12 +97,14 @@ export function AgentChatPanel({
       const json = (await res.json().catch(() => ({}))) as {
         userMessage?: ChatMessage;
         assistantMessage?: ChatMessage;
+        warning?: string;
         error?: string;
       };
       if (!res.ok) {
         setError(json.error ?? "Failed to send message");
         return;
       }
+      if (json.warning) setWarning(json.warning);
       setMessages((prev) => [
         ...prev,
         ...(json.userMessage ? [json.userMessage] : []),
@@ -245,6 +249,7 @@ export function AgentChatPanel({
           </Button>
         </form>
 
+        {warning && <p className="text-[11px] text-amber-400">{warning}</p>}
         {error && <p className="text-xs text-destructive">{error}</p>}
       </CardContent>
     </Card>

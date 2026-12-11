@@ -2,7 +2,8 @@ import type { ZodType } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { checkPolicy } from "@/lib/policy/check";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
-import { generateJson, type UsageCallback } from "@/lib/agents/claude-cli";
+import { type UsageCallback } from "@/lib/agents/claude-cli";
+import { generateJsonForAgent, resolveAgentModelConfig, type ResolvedAgentModel } from "@/lib/agents/llm-adapter";
 import { evaluateTask } from "@/lib/agents/evaluator";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { knowledgeText, searchKnowledge, voiceDocs } from "@/lib/knowledge/search";
@@ -97,8 +98,10 @@ function chooseAction(
   companyText: string,
   knowledge: string,
   onUsage: UsageCallback,
+  modelCfg: ResolvedAgentModel | null = null,
 ) {
-  return generateJson(
+  return generateJsonForAgent(
+    modelCfg,
     dept.schema,
     `${dept.role} You may only call one of these tools: ${dept.toolNames.join(", ")}. ${dept.paramsHelp}\n\n` +
       `The company you work for:\n${companyText}\n\n` +
@@ -186,6 +189,7 @@ export async function runDeptTask(taskId: string) {
       const customNote = botCfg?.system_prompt_override?.trim();
       effectiveDescription = `[Assigned Bot: ${botCfg?.display_name ?? botId}${customNote ? ` | Instructions: ${customNote}` : ""}]\n${task.description}`;
     }
+    const modelCfg = await resolveAgentModelConfig(businessId, botId ? `marketing:${botId}` : task.agent);
     const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {
       await supabase.from("events").insert({
         business_id: businessId,
@@ -194,7 +198,7 @@ export async function runDeptTask(taskId: string) {
         type: "llm_call",
         payload: { cost_usd: costUsd, ...usage, purpose: "choose_action", ...(botId ? { bot_id: botId } : {}) },
       });
-    });
+    }, modelCfg);
     return await actOnChoice(task, businessId, runDept, mcp, action);
   } catch (err) {
     const result = { ok: false, reason: (err as Error).message };

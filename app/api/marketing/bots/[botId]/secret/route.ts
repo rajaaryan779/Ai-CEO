@@ -44,7 +44,7 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
 
   const api_key_masked = maskApiKey(parsed.data.api_key);
   const endpoint_url = parsed.data.endpoint_url?.trim() || null;
-  const { error } = await svc.from("bot_secrets").upsert(
+  let { error } = await svc.from("bot_secrets").upsert(
     {
       business_id: business.id,
       bot_id: botId,
@@ -57,7 +57,27 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
     { onConflict: "business_id,bot_id" },
   );
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error && /endpoint_url/i.test(error.message)) {
+    const retry = await svc.from("bot_secrets").upsert(
+      {
+        business_id: business.id,
+        bot_id: botId,
+        provider: parsed.data.provider,
+        api_key_masked,
+        api_key_secret: parsed.data.api_key,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "business_id,bot_id" },
+    );
+    error = retry.error;
+  }
+
+  if (error) {
+    const msg = /invalid api key/i.test(error.message)
+      ? "Your agent API key is fine, but SUPABASE_SERVICE_ROLE_KEY in .env.local was rejected by Supabase (401 Invalid API key). Update SUPABASE_SERVICE_ROLE_KEY from Supabase Dashboard → Project Settings → API."
+      : error.message;
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
 
   const discovery = await discoverModels({
     provider: parsed.data.provider,

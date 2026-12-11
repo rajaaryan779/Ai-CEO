@@ -5,7 +5,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
-import { generateText } from "@/lib/agents/claude-cli";
+import { generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { planForObjective } from "@/lib/agents/ceo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
@@ -55,7 +55,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
   if (!resolved) return NextResponse.json({ error: "unknown agent" }, { status: 404 });
 
   const supabase = getSupabase();
-  const [{ data: messages }, tasksRes] = await Promise.all([
+  const [messagesRes, tasksRes] = await Promise.all([
     supabase
       .from("agent_messages")
       .select("id, role, content, task_id, priority, metadata, created_at")
@@ -88,10 +88,13 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
             .limit(10),
   ]);
 
+  const missingTable = Boolean(messagesRes.error && /agent_messages|schema cache/i.test(messagesRes.error.message));
+
   return NextResponse.json({
     agent: resolved,
-    messages: messages ?? [],
+    messages: missingTable ? [] : (messagesRes.data ?? []),
     tasks: tasksRes.data ?? [],
+    ...(missingTable ? { warning: "Migration 20261211000000_agent_chat_and_task_priority.sql is not yet applied in Supabase — chat runs live without DB history." } : {}),
   });
 }
 
@@ -111,7 +114,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   const supabase = getSupabase();
   const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow } = parsed.data;
 
-  const { data: userMsg, error: userErr } = await supabase
+  const { data: insertedUserMsg, error: userErr } = await supabase
     .from("agent_messages")
     .insert({
       business_id: business.id,
@@ -123,7 +126,16 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     })
     .select()
     .single();
-  if (userErr) return NextResponse.json({ error: userErr.message }, { status: 500 });
+  const missingChatTable = Boolean(userErr && /agent_messages|schema cache/i.test(userErr.message));
+  if (userErr && !missingChatTable) return NextResponse.json({ error: userErr.message }, { status: 500 });
+
+  const userMsg = insertedUserMsg ?? {
+    id: `local-user-${Date.now()}`,
+    role: "user",
+    content: message,
+    priority: mode === "delegate" ? priority : null,
+    created_at: new Date().toISOString(),
+  };
 
   if (mode === "delegate") {
     if (business.status === "paused") {
@@ -230,47 +242,76 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
   if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
 
-  const { data: history } = await supabase
-    .from("agent_messages")
-    .select("role, content")
-    .eq("business_id", business.id)
-    .eq("agent_key", resolved.agentKey)
-    .order("created_at", { ascending: false })
-    .limit(12);
+  const { data: history } = missingChatTable
+    ? { data: [] }
+    : await supabase
+        .from("agent_messages")
+        .select("role, content")
+        .eq("business_id", business.id)
+        .eq("agent_key", resolved.agentKey)
+        .order("created_at", { ascending: false })
+        .limit(12);
 
   const historyText = (history ?? [])
     .reverse()
     .map((m) => `${m.role === "user" ? "Founder" : resolved.displayName}: ${m.content}`)
     .join("\n");
 
-  const reply = await generateText(
-    `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`,
-    `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`,
-    async (costUsd, usage) => {
-      await supabase.from("events").insert({
-        business_id: business.id,
-        agent: resolved.agent,
-        type: "llm_call",
-        payload: {
-          cost_usd: costUsd,
-          ...usage,
-          purpose: "agent_chat",
-          ...(resolved.botId ? { bot_id: resolved.botId } : {}),
-        },
-      });
-    },
-  );
+  const modelCfg = await resolveAgentModelConfig(business.id, resolved.agentKey);
+  let reply: string;
+  try {
+    reply = await generateTextForAgent(
+      modelCfg,
+      `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`,
+      historyText
+        ? `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`
+        : `Founder says: ${message}\n\nRespond concisely and helpfully.`,
+      async (costUsd, usage) => {
+        await supabase.from("events").insert({
+          business_id: business.id,
+          agent: resolved.agent,
+          type: "llm_call",
+          payload: {
+            cost_usd: costUsd,
+            ...usage,
+            purpose: "agent_chat",
+            ...(resolved.botId ? { bot_id: resolved.botId } : {}),
+          },
+        });
+      },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Agent model call failed" },
+      { status: 500 },
+    );
+  }
 
-  const { data: assistantMsg } = await supabase
-    .from("agent_messages")
-    .insert({
-      business_id: business.id,
-      agent_key: resolved.agentKey,
-      role: "assistant",
-      content: reply,
-    })
-    .select()
-    .single();
+  const { data: insertedAssistantMsg } = missingChatTable
+    ? { data: null }
+    : await supabase
+        .from("agent_messages")
+        .insert({
+          business_id: business.id,
+          agent_key: resolved.agentKey,
+          role: "assistant",
+          content: reply,
+        })
+        .select()
+        .single();
 
-  return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg });
+  const assistantMsg = insertedAssistantMsg ?? {
+    id: `local-assistant-${Date.now()}`,
+    role: "assistant",
+    content: reply,
+    created_at: new Date().toISOString(),
+  };
+
+  return NextResponse.json({
+    userMessage: userMsg,
+    assistantMessage: assistantMsg,
+    ...(missingChatTable
+      ? { warning: "Apply migration 20261211000000_agent_chat_and_task_priority.sql in Supabase to persist chat history." }
+      : {}),
+  });
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getServiceSupabase } from "@/lib/supabase/admin";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
 
 const DiscoverSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
           .from("bot_secrets")
           .select("provider, api_key_secret, endpoint_url")
           .eq("business_id", business.id)
-          .eq("bot_id", parsed.data.bot_id)
+          .eq("bot_id", normalizeSecretLookupKey(parsed.data.bot_id))
           .maybeSingle();
         if (data) {
           if (!apiKey && data.api_key_secret) apiKey = String(data.api_key_secret);
