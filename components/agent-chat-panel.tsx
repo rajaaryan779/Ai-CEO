@@ -17,6 +17,13 @@ type ChatMessage = {
 };
 
 type Priority = "critical" | "high" | "medium" | "low";
+type SessionMeta = {
+  id: string;
+  session_number: number;
+  turn_count: number;
+  estimated_tokens: number;
+  has_compacted_memory: boolean;
+};
 
 const PRIORITY_STYLE: Record<Priority, string> = {
   critical: "border-red-500/60 bg-red-500/15 text-red-400",
@@ -48,6 +55,7 @@ export function AgentChatPanel({
   const [waitingReply, setWaitingReply] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [sessionMeta, setSessionMeta] = useState<SessionMeta | null>(null);
   const [expanded, setExpanded] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -56,11 +64,12 @@ export function AgentChatPanel({
     setLoading(true);
     fetch(`/api/agents/${encodeURIComponent(agentKey)}/chat`)
       .then((r) => r.json())
-      .then((json: { messages?: ChatMessage[]; warning?: string }) => {
+      .then((json: { messages?: ChatMessage[]; warning?: string; activeSession?: SessionMeta }) => {
         if (active && Array.isArray(json.messages)) {
           setMessages(json.messages);
         }
         if (active && json.warning) setWarning(json.warning);
+        if (active && json.activeSession) setSessionMeta(json.activeSession);
       })
       .catch(() => {})
       .finally(() => {
@@ -139,6 +148,7 @@ export function AgentChatPanel({
                 text?: string;
                 userMessage?: ChatMessage;
                 assistantMessage?: ChatMessage;
+                activeSession?: SessionMeta;
                 error?: string;
               };
               if (currentEvent === "delta" && payload.text) {
@@ -153,6 +163,7 @@ export function AgentChatPanel({
                     ...(payload.assistantMessage ? [payload.assistantMessage] : []),
                   ];
                 });
+                if (payload.activeSession) setSessionMeta(payload.activeSession);
                 setStreamingText("");
                 setWaitingReply(false);
               } else if (currentEvent === "error") {
@@ -202,6 +213,12 @@ export function AgentChatPanel({
           <CardTitle className="text-sm font-semibold uppercase tracking-wide">
             Chat &amp; Delegate — {agentName}
           </CardTitle>
+          {sessionMeta && (
+            <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
+              S{sessionMeta.session_number} · {(sessionMeta.estimated_tokens / 1000).toFixed(1)}k/12k
+              {sessionMeta.has_compacted_memory ? " · Mem+" : ""}
+            </Badge>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">

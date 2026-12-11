@@ -4,7 +4,18 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { generateJson as cliGenerateJson, generateText as cliGenerateText, type TokenUsage, type UsageCallback } from "@/lib/agents/claude-cli";
 import { chatEndpointFor, normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
 import { getLocalSecret } from "@/lib/agents/local-store";
+import {
+  buildAnthropicRequestBody,
+  buildGeminiRequestBody,
+  buildOpenAiCompatRequestBody,
+  emptyUsage,
+  mergeStreamUsage,
+  type ChatTurn,
+  type PromptPayload,
+} from "@/lib/agents/prompt-cache";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
+
+export type { ChatTurn, PromptPayload };
 
 export { chatEndpointFor, normalizeSecretLookupKey };
 
@@ -127,28 +138,12 @@ export async function resolveAgentModelConfig(businessId: string, agentKey: stri
   };
 }
 
-async function callProviderText(
+async function callProviderPayload(
   cfg: ResolvedAgentModel,
-  system: string,
-  prompt: string,
+  payload: PromptPayload,
 ): Promise<{ text: string; usage: TokenUsage; costUsd: number }> {
   const apiKey = cfg.apiKey?.trim() ?? "";
-  let model = cfg.modelId?.trim() || "";
-  if (!model && apiKey) {
-    const discovered = await discoverModels({
-      provider: cfg.provider,
-      apiKey,
-      endpointUrl: cfg.endpointUrl ?? undefined,
-    });
-    if (discovered.models.length > 0) {
-      model = discovered.models[0].id;
-    }
-  }
-  if (!model) {
-    model =
-      (cfg.provider === "anthropic" ? TIER_TO_ANTHROPIC[cfg.modelTier] : DEFAULT_MODEL_BY_PROVIDER[cfg.provider]) ||
-      "claude-sonnet-4-6";
-  }
+  const model = await resolveModelName(cfg, apiKey);
   const signal = AbortSignal.timeout(cfg.timeoutSec * 1000);
 
   if (cfg.provider === "gemini") {
@@ -157,10 +152,7 @@ async function callProviderText(
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-      }),
+      body: JSON.stringify(buildGeminiRequestBody(payload)),
       signal,
     });
     if (!res.ok) {
@@ -169,16 +161,10 @@ async function callProviderText(
     }
     const json = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
     };
     const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-    const input = json.usageMetadata?.promptTokenCount ?? 0;
-    const output = json.usageMetadata?.candidatesTokenCount ?? 0;
-    return {
-      text: text.trim(),
-      costUsd: 0,
-      usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
-    };
+    const usage = mergeStreamUsage("gemini", model, emptyUsage(model), json);
+    return { text: text.trim(), costUsd: 0, usage };
   }
 
   if (cfg.provider === "anthropic") {
@@ -190,30 +176,17 @@ async function callProviderText(
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: 2048,
-        system,
-        messages: [{ role: "user", content: prompt }],
-      }),
+      body: JSON.stringify(buildAnthropicRequestBody({ model, payload, stream: false })),
       signal,
     });
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
     }
-    const json = (await res.json()) as {
-      content?: Array<{ text?: string }>;
-      usage?: { input_tokens?: number; output_tokens?: number };
-    };
+    const json = (await res.json()) as { content?: Array<{ text?: string }> };
     const text = json.content?.map((c) => c.text ?? "").join("") ?? "";
-    const input = json.usage?.input_tokens ?? 0;
-    const output = json.usage?.output_tokens ?? 0;
-    return {
-      text: text.trim(),
-      costUsd: 0,
-      usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
-    };
+    const usage = mergeStreamUsage("anthropic", model, emptyUsage(model), json);
+    return { text: text.trim(), costUsd: 0, usage };
   }
 
   // OpenAI-compatible (openai, nvidia, deepseek, openrouter, custom)
@@ -228,31 +201,30 @@ async function callProviderText(
   const res = await fetch(url, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: prompt },
-      ],
-    }),
+    body: JSON.stringify(
+      buildOpenAiCompatRequestBody({ provider: cfg.provider, model, payload, stream: false }),
+    ),
     signal,
   });
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
     throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
   }
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-  };
+  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const text = json.choices?.[0]?.message?.content ?? "";
-  const input = json.usage?.prompt_tokens ?? 0;
-  const output = json.usage?.completion_tokens ?? 0;
-  return {
-    text: text.trim(),
-    costUsd: 0,
-    usage: { model, input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: input + output },
-  };
+  const usage = mergeStreamUsage(cfg.provider, model, emptyUsage(model), json);
+  return { text: text.trim(), costUsd: 0, usage };
+}
+
+async function callProviderText(
+  cfg: ResolvedAgentModel,
+  system: string,
+  prompt: string,
+): Promise<{ text: string; usage: TokenUsage; costUsd: number }> {
+  return callProviderPayload(cfg, {
+    staticSystem: system,
+    messages: [{ role: "user", content: prompt }],
+  });
 }
 
 export async function generateTextForAgent(
@@ -328,23 +300,33 @@ async function consumeSseLines(
   }
 }
 
-export async function streamTextForAgent(
+export async function streamPayloadForAgent(
   cfg: ResolvedAgentModel | null,
-  system: string,
-  prompt: string,
+  payload: PromptPayload,
   onDelta: (chunk: string) => void,
   onUsage?: UsageCallback,
-): Promise<string> {
+): Promise<{ text: string; usage: TokenUsage }> {
   if (!cfg || !cfg.apiKey || cfg.adapterType === "claude_local") {
-    const full = await generateTextForAgent(cfg, system, prompt, onUsage);
+    const combinedPrompt = [
+      payload.dynamicContext ?? "",
+      ...payload.messages.map((m) => `${m.role === "user" ? "Founder" : "Assistant"}: ${m.content}`),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    let capturedUsage = emptyUsage(null);
+    const full = await generateTextForAgent(cfg, payload.staticSystem, combinedPrompt, async (cost, usage) => {
+      capturedUsage = usage;
+      await onUsage?.(cost, usage);
+    });
     onDelta(full);
-    return full;
+    return { text: full, usage: capturedUsage };
   }
 
   const apiKey = cfg.apiKey.trim();
   const model = await resolveModelName(cfg, apiKey);
   const signal = AbortSignal.timeout(cfg.timeoutSec * 1000);
   let fullText = "";
+  let usage = emptyUsage(model);
 
   if (cfg.provider === "gemini") {
     const base = chatEndpointFor("gemini", cfg.endpointUrl);
@@ -352,21 +334,19 @@ export async function streamTextForAgent(
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-      }),
+      body: JSON.stringify(buildGeminiRequestBody(payload)),
       signal,
     });
     if (!res.ok || !res.body) {
       const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       throw new Error(err.error?.message ?? `Gemini HTTP ${res.status}`);
     }
-    await consumeSseLines(res.body, (payload) => {
+    await consumeSseLines(res.body, (raw) => {
       try {
-        const parsed = JSON.parse(payload) as {
+        const parsed = JSON.parse(raw) as {
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
         };
+        usage = mergeStreamUsage("gemini", model, usage, parsed);
         const text = parsed.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
         if (text) {
           fullText += text;
@@ -376,8 +356,8 @@ export async function streamTextForAgent(
         // ignore partial JSON
       }
     });
-    await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
-    return fullText.trim();
+    await onUsage?.(0, usage);
+    return { text: fullText.trim(), usage };
   }
 
   if (cfg.provider === "anthropic") {
@@ -389,22 +369,17 @@ export async function streamTextForAgent(
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: 2048,
-        stream: true,
-        system,
-        messages: [{ role: "user", content: prompt }],
-      }),
+      body: JSON.stringify(buildAnthropicRequestBody({ model, payload, stream: true })),
       signal,
     });
     if (!res.ok || !res.body) {
       const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
       throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
     }
-    await consumeSseLines(res.body, (payload) => {
+    await consumeSseLines(res.body, (raw) => {
       try {
-        const parsed = JSON.parse(payload) as { type?: string; delta?: { type?: string; text?: string } };
+        const parsed = JSON.parse(raw) as { type?: string; delta?: { type?: string; text?: string } };
+        usage = mergeStreamUsage("anthropic", model, usage, parsed);
         if (parsed.type === "content_block_delta" && parsed.delta?.text) {
           fullText += parsed.delta.text;
           onDelta(parsed.delta.text);
@@ -413,8 +388,8 @@ export async function streamTextForAgent(
         // ignore
       }
     });
-    await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
-    return fullText.trim();
+    await onUsage?.(0, usage);
+    return { text: fullText.trim(), usage };
   }
 
   // OpenAI-compatible SSE stream (nvidia, openai, deepseek, openrouter, custom)
@@ -426,29 +401,42 @@ export async function streamTextForAgent(
   };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const res = await fetch(url, {
+  let res = await fetch(url, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      model,
-      stream: true,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: prompt },
-      ],
-    }),
+    body: JSON.stringify(
+      buildOpenAiCompatRequestBody({
+        provider: cfg.provider,
+        model,
+        payload,
+        stream: true,
+        includeUsage: cfg.provider !== "custom",
+      }),
+    ),
     signal,
   });
+  if (!res.ok && res.status === 400 && cfg.provider !== "custom") {
+    // Some OpenAI-compatible proxies reject stream_options; retry cleanly without it
+    res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(
+        buildOpenAiCompatRequestBody({ provider: cfg.provider, model, payload, stream: true, includeUsage: false }),
+      ),
+      signal,
+    });
+  }
   if (!res.ok || !res.body) {
     const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
     throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
   }
 
-  await consumeSseLines(res.body, (payload) => {
+  await consumeSseLines(res.body, (raw) => {
     try {
-      const parsed = JSON.parse(payload) as {
+      const parsed = JSON.parse(raw) as {
         choices?: Array<{ delta?: { content?: string } }>;
       };
+      usage = mergeStreamUsage(cfg.provider, model, usage, parsed);
       const delta = parsed.choices?.[0]?.delta?.content ?? "";
       if (delta) {
         fullText += delta;
@@ -459,8 +447,24 @@ export async function streamTextForAgent(
     }
   });
 
-  await onUsage?.(0, { model, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, total_tokens: 0 });
-  return fullText.trim();
+  await onUsage?.(0, usage);
+  return { text: fullText.trim(), usage };
+}
+
+export async function streamTextForAgent(
+  cfg: ResolvedAgentModel | null,
+  system: string,
+  prompt: string,
+  onDelta: (chunk: string) => void,
+  onUsage?: UsageCallback,
+): Promise<string> {
+  const res = await streamPayloadForAgent(
+    cfg,
+    { staticSystem: system, messages: [{ role: "user", content: prompt }] },
+    onDelta,
+    onUsage,
+  );
+  return res.text;
 }
 
 export async function generateJsonForAgent<T>(

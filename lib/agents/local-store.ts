@@ -15,15 +15,32 @@ export type LocalChatMessage = {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  session_id?: string | null;
   task_id?: string | null;
   priority?: string | null;
   metadata?: Record<string, unknown>;
   created_at: string;
 };
 
+export type LocalChatSession = {
+  id: string;
+  business_id: string;
+  agent_key: string;
+  session_number: number;
+  parent_session_id: string | null;
+  status: "active" | "compacting" | "compacted";
+  turn_count: number;
+  estimated_tokens: number;
+  compacted_summary: Record<string, unknown> | null;
+  compacted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 type StoreData = {
   secrets: Record<string, LocalSecretRecord>;
   messages: Record<string, LocalChatMessage[]>;
+  sessions: Record<string, LocalChatSession[]>;
 };
 
 const STORE_DIR = path.join(process.cwd(), ".local-data");
@@ -36,9 +53,10 @@ function readStore(): StoreData {
     return {
       secrets: parsed.secrets ?? {},
       messages: parsed.messages ?? {},
+      sessions: parsed.sessions ?? {},
     };
   } catch {
-    return { secrets: {}, messages: {} };
+    return { secrets: {}, messages: {}, sessions: {} };
   }
 }
 
@@ -112,6 +130,53 @@ export function appendLocalMessage(businessId: string, agentKey: string, msg: Lo
   const store = readStore();
   const key = chatKey(businessId, agentKey);
   const existing = store.messages[key] ?? [];
-  store.messages[key] = [...existing.slice(-99), msg];
+  store.messages[key] = [...existing.slice(-299), msg];
   writeStore(store);
+}
+
+export function getLocalSessionMessages(businessId: string, agentKey: string, sessionId: string): LocalChatMessage[] {
+  return getLocalMessages(businessId, agentKey).filter((m) => m.session_id === sessionId);
+}
+
+export function getLocalActiveSession(businessId: string, agentKey: string): LocalChatSession | null {
+  const store = readStore();
+  const list = store.sessions[chatKey(businessId, agentKey)] ?? [];
+  return list.find((s) => s.status === "active" || s.status === "compacting") ?? null;
+}
+
+export function getLocalSessionById(businessId: string, agentKey: string, sessionId: string): LocalChatSession | null {
+  const store = readStore();
+  const list = store.sessions[chatKey(businessId, agentKey)] ?? [];
+  return list.find((s) => s.id === sessionId) ?? null;
+}
+
+export function createLocalSession(session: LocalChatSession): LocalChatSession {
+  const store = readStore();
+  const key = chatKey(session.business_id, session.agent_key);
+  const list = store.sessions[key] ?? [];
+  store.sessions[key] = [...list.slice(-29), session];
+  writeStore(store);
+  return session;
+}
+
+export function updateLocalSession(
+  businessId: string,
+  agentKey: string,
+  sessionId: string,
+  patch: Partial<LocalChatSession>,
+): LocalChatSession | null {
+  const store = readStore();
+  const key = chatKey(businessId, agentKey);
+  const list = store.sessions[key] ?? [];
+  const idx = list.findIndex((s) => s.id === sessionId);
+  if (idx === -1) return null;
+  const updated: LocalChatSession = {
+    ...list[idx],
+    ...patch,
+    updated_at: new Date().toISOString(),
+  };
+  list[idx] = updated;
+  store.sessions[key] = list;
+  writeStore(store);
+  return updated;
 }

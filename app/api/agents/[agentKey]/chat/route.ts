@@ -5,8 +5,17 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
-import { generateTextForAgent, resolveAgentModelConfig, streamTextForAgent } from "@/lib/agents/llm-adapter";
+import { generateTextForAgent, resolveAgentModelConfig, streamPayloadForAgent, type PromptPayload } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
+import {
+  estimateTokens,
+  formatCompactedMemory,
+  getOrCreateActiveSession,
+  loadSessionTurns,
+  recordSessionTurn,
+  rotateSession,
+  shouldRotateSession,
+} from "@/lib/agents/session";
 import { planForObjective } from "@/lib/agents/ceo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
@@ -91,11 +100,23 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
   ]);
 
   const missingTable = Boolean(messagesRes.error && /agent_messages|schema cache/i.test(messagesRes.error.message));
+  const { session: activeSession } = await getOrCreateActiveSession(
+    business.id,
+    resolved.agentKey,
+    missingTable,
+  );
 
   return NextResponse.json({
     agent: resolved,
     messages: missingTable ? getLocalMessages(business.id, resolved.agentKey) : (messagesRes.data ?? []),
     tasks: tasksRes.data ?? [],
+    activeSession: {
+      id: activeSession.id,
+      session_number: activeSession.session_number,
+      turn_count: activeSession.turn_count,
+      estimated_tokens: activeSession.estimated_tokens,
+      has_compacted_memory: Boolean(activeSession.compacted_summary),
+    },
   });
 }
 
@@ -115,25 +136,69 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   const supabase = getSupabase();
   const { message, mode, priority, target_bot_id: targetBotId, run_now: runNow, stream } = parsed.data;
 
-  const { data: insertedUserMsg, error: userErr } = await supabase
+  // Check if agent_messages table exists & get/rotate active session for chat mode
+  const modelCfg = await resolveAgentModelConfig(business.id, resolved.agentKey);
+  const { data: probeErrCheck, error: probeErr } = await supabase
     .from("agent_messages")
-    .insert({
-      business_id: business.id,
-      agent_key: resolved.agentKey,
-      role: "user",
-      content: message,
-      priority: mode === "delegate" ? priority : null,
-      metadata: { mode, ...(targetBotId ? { target_bot_id: targetBotId } : {}) },
-    })
-    .select()
-    .single();
-  const missingChatTable = Boolean(userErr && /agent_messages|schema cache/i.test(userErr.message));
-  if (userErr && !missingChatTable) return NextResponse.json({ error: userErr.message }, { status: 500 });
+    .select("id")
+    .limit(1);
+  void probeErrCheck;
+  const missingChatTable = Boolean(probeErr && /agent_messages|schema cache/i.test(probeErr.message));
+
+  let { session: activeSession, usingLocal: usingLocalSession } = await getOrCreateActiveSession(
+    business.id,
+    resolved.agentKey,
+    missingChatTable,
+  );
+
+  if (mode === "chat" && shouldRotateSession(activeSession, estimateTokens(message))) {
+    activeSession = await rotateSession({
+      businessId: business.id,
+      agentKey: resolved.agentKey,
+      expiringSession: activeSession,
+      modelCfg,
+      usingLocal: usingLocalSession,
+    });
+  }
+
+  let { data: insertedUserMsg, error: userErr } = missingChatTable
+    ? { data: null, error: null }
+    : await supabase
+        .from("agent_messages")
+        .insert({
+          business_id: business.id,
+          agent_key: resolved.agentKey,
+          session_id: activeSession.id,
+          role: "user",
+          content: message,
+          priority: mode === "delegate" ? priority : null,
+          metadata: { mode, ...(targetBotId ? { target_bot_id: targetBotId } : {}) },
+        })
+        .select()
+        .single();
+  if (userErr && /session_id|schema cache/i.test(userErr.message)) {
+    const retry = await supabase
+      .from("agent_messages")
+      .insert({
+        business_id: business.id,
+        agent_key: resolved.agentKey,
+        role: "user",
+        content: message,
+        priority: mode === "delegate" ? priority : null,
+        metadata: { mode, ...(targetBotId ? { target_bot_id: targetBotId } : {}) },
+      })
+      .select()
+      .single();
+    insertedUserMsg = retry.data;
+    userErr = retry.error;
+  }
+  if (userErr) return NextResponse.json({ error: userErr.message }, { status: 500 });
 
   const userMsg = insertedUserMsg ?? {
     id: `local-user-${Date.now()}`,
     role: "user" as const,
     content: message,
+    session_id: activeSession.id,
     priority: mode === "delegate" ? priority : null,
     created_at: new Date().toISOString(),
   };
@@ -275,35 +340,28 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg, task });
   }
 
-  // Standard 1-on-1 Chat mode
+  // Standard 1-on-1 Chat mode with Prompt Caching + Session Rotation
   const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
   if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
 
-  const { data: history } = missingChatTable
-    ? { data: [] }
-    : await supabase
-        .from("agent_messages")
-        .select("role, content")
-        .eq("business_id", business.id)
-        .eq("agent_key", resolved.agentKey)
-        .order("created_at", { ascending: false })
-        .limit(12);
+  const priorTurns = await loadSessionTurns(business.id, resolved.agentKey, activeSession, usingLocalSession);
+  const turnsForModel =
+    priorTurns.length > 0 && priorTurns[priorTurns.length - 1].role === "user" && priorTurns[priorTurns.length - 1].content === message
+      ? priorTurns
+      : [...priorTurns, { role: "user" as const, content: message }];
 
-  const historyList = missingChatTable
-    ? getLocalMessages(business.id, resolved.agentKey).slice(-12)
-    : (history ?? []).reverse();
+  const staticSystem = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`;
+  const dynamicContext = formatCompactedMemory(activeSession.compacted_summary) || undefined;
+  const promptPayload: PromptPayload = {
+    staticSystem,
+    dynamicContext,
+    messages: turnsForModel,
+  };
 
-  const historyText = historyList
-    .map((m) => `${m.role === "user" ? "Founder" : resolved.displayName}: ${m.content}`)
-    .join("\n");
-
-  const modelCfg = await resolveAgentModelConfig(business.id, resolved.agentKey);
-  const systemPrompt = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`;
-  const userPrompt = historyText
-    ? `Recent conversation:\n${historyText}\n\nRespond to the Founder's latest message concisely and helpfully.`
-    : `Founder says: ${message}\n\nRespond concisely and helpfully.`;
-
+  let lastReportedTokens = 0;
   const recordUsage = async (costUsd: number, usage: Record<string, unknown>) => {
+    const total = Number(usage.total_tokens ?? 0) || 0;
+    if (total > 0) lastReportedTokens = total;
     await supabase.from("events").insert({
       business_id: business.id,
       agent: resolved.agent,
@@ -311,10 +369,69 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       payload: {
         cost_usd: costUsd,
         ...usage,
+        session_id: activeSession.id,
+        session_number: activeSession.session_number,
         purpose: "agent_chat",
         ...(resolved.botId ? { bot_id: resolved.botId } : {}),
       },
     });
+  };
+
+  const finalizeAssistantTurn = async (reply: string) => {
+    const { data: insertedAssistantMsg } = missingChatTable
+      ? { data: null }
+      : await supabase
+          .from("agent_messages")
+          .insert({
+            business_id: business.id,
+            agent_key: resolved.agentKey,
+            session_id: activeSession.id,
+            role: "assistant",
+            content: reply,
+          })
+          .select()
+          .single();
+    const assistantMsg = insertedAssistantMsg ?? {
+      id: `local-assistant-${Date.now()}`,
+      role: "assistant" as const,
+      content: reply,
+      session_id: activeSession.id,
+      created_at: new Date().toISOString(),
+    };
+    if (missingChatTable) {
+      appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
+    }
+
+    let nextSession = await recordSessionTurn({
+      businessId: business.id,
+      agentKey: resolved.agentKey,
+      session: activeSession,
+      userText: message,
+      assistantText: reply,
+      reportedTotalTokens: lastReportedTokens,
+      usingLocal: usingLocalSession,
+    });
+
+    if (shouldRotateSession(nextSession, 0)) {
+      nextSession = await rotateSession({
+        businessId: business.id,
+        agentKey: resolved.agentKey,
+        expiringSession: nextSession,
+        modelCfg,
+        usingLocal: usingLocalSession,
+      });
+    }
+
+    return {
+      assistantMsg,
+      sessionMeta: {
+        id: nextSession.id,
+        session_number: nextSession.session_number,
+        turn_count: nextSession.turn_count,
+        estimated_tokens: nextSession.estimated_tokens,
+        has_compacted_memory: Boolean(nextSession.compacted_summary),
+      },
+    };
   };
 
   if (stream) {
@@ -326,35 +443,14 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
         };
         send("user", { userMessage: userMsg });
         try {
-          const reply = await streamTextForAgent(
+          const { text: reply } = await streamPayloadForAgent(
             modelCfg,
-            systemPrompt,
-            userPrompt,
+            promptPayload,
             (delta) => send("delta", { text: delta }),
             recordUsage,
           );
-          const { data: insertedAssistantMsg } = missingChatTable
-            ? { data: null }
-            : await supabase
-                .from("agent_messages")
-                .insert({
-                  business_id: business.id,
-                  agent_key: resolved.agentKey,
-                  role: "assistant",
-                  content: reply,
-                })
-                .select()
-                .single();
-          const assistantMsg = insertedAssistantMsg ?? {
-            id: `local-assistant-${Date.now()}`,
-            role: "assistant" as const,
-            content: reply,
-            created_at: new Date().toISOString(),
-          };
-          if (missingChatTable) {
-            appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
-          }
-          send("done", { userMessage: userMsg, assistantMessage: assistantMsg });
+          const { assistantMsg, sessionMeta } = await finalizeAssistantTurn(reply);
+          send("done", { userMessage: userMsg, assistantMessage: assistantMsg, activeSession: sessionMeta });
         } catch (err) {
           send("error", { error: err instanceof Error ? err.message : "Agent model call failed" });
         } finally {
@@ -374,7 +470,13 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
 
   let reply: string;
   try {
-    reply = await generateTextForAgent(modelCfg, systemPrompt, userPrompt, recordUsage);
+    const combinedPrompt = [
+      dynamicContext ?? "",
+      ...turnsForModel.map((t) => `${t.role === "user" ? "Founder" : resolved.displayName}: ${t.content}`),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    reply = await generateTextForAgent(modelCfg, staticSystem, combinedPrompt, recordUsage);
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Agent model call failed" },
@@ -382,31 +484,10 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     );
   }
 
-  const { data: insertedAssistantMsg } = missingChatTable
-    ? { data: null }
-    : await supabase
-        .from("agent_messages")
-        .insert({
-          business_id: business.id,
-          agent_key: resolved.agentKey,
-          role: "assistant",
-          content: reply,
-        })
-        .select()
-        .single();
-
-  const assistantMsg = insertedAssistantMsg ?? {
-    id: `local-assistant-${Date.now()}`,
-    role: "assistant" as const,
-    content: reply,
-    created_at: new Date().toISOString(),
-  };
-  if (missingChatTable) {
-    appendLocalMessage(business.id, resolved.agentKey, assistantMsg);
-  }
-
+  const { assistantMsg, sessionMeta } = await finalizeAssistantTurn(reply);
   return NextResponse.json({
     userMessage: userMsg,
     assistantMessage: assistantMsg,
+    activeSession: sessionMeta,
   });
 }
