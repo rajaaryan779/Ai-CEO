@@ -5,6 +5,8 @@ import { odiScore, type MarketGapInput } from "@/lib/intelligence/odi";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { webSearch } from "@/lib/intelligence/web-search";
 import { crawlWebsite } from "@/lib/intelligence/crawler";
+import { saveDeliverableFiles } from "@/lib/intelligence/deliverables";
+import { generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
 
@@ -260,28 +262,43 @@ export const intelligenceTools = {
     const searchBatches = await Promise.all(queries.map((q) => webSearch({ query: q, maxResults: 5 })));
     const allResults = searchBatches.flatMap((b) => b.results);
 
-    const crawlTargets = [...new Set([...urls, ...allResults.map((r) => r.url).filter(isPublicHttpsUrl)])].slice(0, 3);
+    const crawlTargets = [...new Set([...urls, ...allResults.map((r) => r.url).filter(isPublicHttpsUrl)])].slice(0, 4);
     const crawls = await Promise.all(
-      crawlTargets.map((u) => crawlWebsite({ url: u, maxPages: 3, maxDepth: 1 }).catch(() => null)),
+      crawlTargets.map((u) => crawlWebsite({ url: u, maxPages: 4, maxDepth: 1 }).catch(() => null)),
     );
 
-    const reportLines = [
-      `# Deep Research: ${topic}`,
-      `## Live Search Findings (${allResults.length} hits)`,
-      ...allResults.slice(0, 12).map((r) => `- **${r.title}** (${r.url}) [${r.engine}]: ${r.snippet}`),
-      `## Crawled Public Sources (${crawls.filter(Boolean).length})`,
-      ...crawls
-        .filter((c): c is NonNullable<typeof c> => Boolean(c))
-        .flatMap((c) =>
-          c.pages.map((p) =>
-            p.status === "ok"
-              ? `### ${p.title || p.url} (${p.url})\n${(p.text_excerpt ?? "").slice(0, 1200)}`
-              : `### ${p.url}\nStatus: ${p.status}`,
-          ),
-        ),
-    ];
+    const rawEvidence = [
+      `Topic: ${topic}`,
+      `Search Hits (${allResults.length}):\n` +
+        allResults.slice(0, 12).map((r) => `- ${r.title} (${r.url}): ${r.snippet}`).join("\n"),
+      `Crawled Pages:\n` +
+        crawls
+          .filter((c): c is NonNullable<typeof c> => Boolean(c))
+          .flatMap((c) =>
+            c.pages.map((p) =>
+              p.status === "ok"
+                ? `### ${p.title || p.url} (${p.url})\nMeta: ${p.meta_description ?? ""}\nHeadings: ${(p.headings ?? []).join(" | ")}\nJSON-LD: ${JSON.stringify(p.json_ld ?? []).slice(0, 500)}\nExcerpt: ${(p.text_excerpt ?? "").slice(0, 1800)}`
+                : `### ${p.url}\nStatus: ${p.status} (${p.error ?? ""})`,
+            ),
+          )
+          .join("\n\n"),
+    ].join("\n\n");
 
-    const body = reportLines.join("\n\n").slice(0, 30000);
+    let synthesizedMarkdown = `# Deep Research: ${topic}\n\n${rawEvidence}`;
+    try {
+      const modelCfg = await resolveAgentModelConfig(businessId, "marketing:intel");
+      if (modelCfg.apiKey) {
+        synthesizedMarkdown = await generateTextForAgent(
+          modelCfg,
+          "You are Intelligence Bot (Market & Product Analyst). Produce a detailed, structured, executive-ready competitor & market analysis in Markdown based ONLY on the provided crawled pages and search evidence. Include: Executive Summary, Positioning & Messaging Comparison, Core Services/Capabilities, SEO & Content Structure, Market Gaps & Opportunities, and Actionable Recommendations.",
+          rawEvidence.slice(0, 18000),
+        );
+      }
+    } catch {
+      // Fall back to raw structured evidence markdown if LLM synthesis fails
+    }
+
+    const body = synthesizedMarkdown.slice(0, 30000);
     await getSupabase().from("documents").insert({
       business_id: businessId,
       title: `Deep Research: ${topic.slice(0, 100)}`,
@@ -289,14 +306,26 @@ export const intelligenceTools = {
       body,
     });
 
+    const files = saveDeliverableFiles({
+      slug: topic,
+      title: `Deep Research: ${topic}`,
+      markdown: synthesizedMarkdown,
+      jsonData: {
+        topic,
+        crawled_urls: crawlTargets,
+        crawls: crawls.filter(Boolean),
+        search_results: allResults.slice(0, 12),
+      },
+    });
+
     return {
       status: "ok",
-      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawlTargets.length} sites crawled)`,
+      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawlTargets.length} sites crawled, ${files.length} deliverable files saved)`,
       data: {
         topic,
         search_count: allResults.length,
         crawled_urls: crawlTargets,
-        results: allResults.slice(0, 12),
+        files,
       },
     };
   },
