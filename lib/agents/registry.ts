@@ -93,6 +93,18 @@ export const REGISTRY = {
         params: "{nodes: [{name, metric, driver_type, target_value?}]}",
         run: intelligenceTools.define_kpi_tree,
       },
+      web_search: {
+        params: "{query, max_results?} for live multi-engine web research",
+        run: intelligenceTools.web_search,
+      },
+      crawl_website: {
+        params: "{url, max_pages?, max_depth?} for compliant public website crawling",
+        run: intelligenceTools.crawl_website,
+      },
+      deep_research: {
+        params: "{topic, competitor_urls?: string[]} for multi-query search + crawl synthesis",
+        run: intelligenceTools.deep_research,
+      },
     },
   },
   sales: {

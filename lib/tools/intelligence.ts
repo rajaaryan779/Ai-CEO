@@ -3,6 +3,8 @@ import type { ToolCtx } from "@/lib/agents/registry";
 import { hasContentChanged } from "@/lib/intelligence/competitors";
 import { odiScore, type MarketGapInput } from "@/lib/intelligence/odi";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
+import { webSearch } from "@/lib/intelligence/web-search";
+import { crawlWebsite } from "@/lib/intelligence/crawler";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
 
@@ -198,5 +200,104 @@ export const intelligenceTools = {
       .select("id");
     if (error) throw new Error(`could not save KPI tree nodes: ${error.message}`);
     return { status: "ok", summary: `Defined ${nodes.length} KPI tree nodes`, data: { node_ids: (data ?? []).map((r) => r.id) } };
+  },
+
+  async web_search(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
+    requireCtx(ctx);
+    const query = typeof params.query === "string" ? params.query.trim() : "";
+    if (!query) throw new Error("web_search requires a query");
+    const maxResults = typeof params.max_results === "number" ? params.max_results : 8;
+    const res = await webSearch({ query, maxResults });
+    return {
+      status: "ok",
+      summary: `Found ${res.results.length} live result(s) for "${query}" via ${res.provider}`,
+      data: { provider: res.provider, results: res.results, errors: res.errors },
+    };
+  },
+
+  async crawl_website(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
+    const { businessId } = requireCtx(ctx);
+    const url = typeof params.url === "string" ? params.url.trim() : "";
+    if (!url || !isPublicHttpsUrl(url)) throw new Error("crawl_website requires a valid public https:// url");
+    const maxPages = typeof params.max_pages === "number" ? params.max_pages : 6;
+    const maxDepth = typeof params.max_depth === "number" ? params.max_depth : 2;
+
+    const crawl = await crawlWebsite({ url, maxPages, maxDepth });
+    const body = crawl.pages
+      .map((p) =>
+        p.status === "ok"
+          ? `## ${p.title || p.url} (${p.url})\nHeadings: ${(p.headings ?? []).join(" | ")}\n${p.text_excerpt ?? ""}`
+          : `## ${p.url}\nStatus: ${p.status} (${p.error ?? ""})`,
+      )
+      .join("\n\n")
+      .slice(0, 24000);
+
+    if (body) {
+      await getSupabase().from("documents").insert({
+        business_id: businessId,
+        title: `Crawl: ${new URL(url).hostname}`,
+        kind: "sop",
+        body,
+      });
+    }
+
+    return {
+      status: "ok",
+      summary: `Crawled ${crawl.pages_crawled} page(s) from ${url} (${crawl.pages_blocked} blocked/disallowed)`,
+      data: crawl as unknown as Record<string, unknown>,
+    };
+  },
+
+  async deep_research(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
+    const { businessId } = requireCtx(ctx);
+    const topic = typeof params.topic === "string" ? params.topic.trim() : "";
+    if (!topic) throw new Error("deep_research requires a topic");
+    const urls = Array.isArray(params.competitor_urls)
+      ? params.competitor_urls.filter((u): u is string => typeof u === "string" && isPublicHttpsUrl(u)).slice(0, 3)
+      : [];
+
+    const queries = [topic, `${topic} competitors market analysis`, `${topic} customer pain points reviews`];
+    const searchBatches = await Promise.all(queries.map((q) => webSearch({ query: q, maxResults: 5 })));
+    const allResults = searchBatches.flatMap((b) => b.results);
+
+    const crawlTargets = [...new Set([...urls, ...allResults.map((r) => r.url).filter(isPublicHttpsUrl)])].slice(0, 3);
+    const crawls = await Promise.all(
+      crawlTargets.map((u) => crawlWebsite({ url: u, maxPages: 3, maxDepth: 1 }).catch(() => null)),
+    );
+
+    const reportLines = [
+      `# Deep Research: ${topic}`,
+      `## Live Search Findings (${allResults.length} hits)`,
+      ...allResults.slice(0, 12).map((r) => `- **${r.title}** (${r.url}) [${r.engine}]: ${r.snippet}`),
+      `## Crawled Public Sources (${crawls.filter(Boolean).length})`,
+      ...crawls
+        .filter((c): c is NonNullable<typeof c> => Boolean(c))
+        .flatMap((c) =>
+          c.pages.map((p) =>
+            p.status === "ok"
+              ? `### ${p.title || p.url} (${p.url})\n${(p.text_excerpt ?? "").slice(0, 1200)}`
+              : `### ${p.url}\nStatus: ${p.status}`,
+          ),
+        ),
+    ];
+
+    const body = reportLines.join("\n\n").slice(0, 30000);
+    await getSupabase().from("documents").insert({
+      business_id: businessId,
+      title: `Deep Research: ${topic.slice(0, 100)}`,
+      kind: "playbook",
+      body,
+    });
+
+    return {
+      status: "ok",
+      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawlTargets.length} sites crawled)`,
+      data: {
+        topic,
+        search_count: allResults.length,
+        crawled_urls: crawlTargets,
+        results: allResults.slice(0, 12),
+      },
+    };
   },
 };

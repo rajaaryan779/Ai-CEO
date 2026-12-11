@@ -17,6 +17,9 @@ import {
   shouldRotateSession,
 } from "@/lib/agents/session";
 import { planForObjective } from "@/lib/agents/ceo";
+import { webSearch } from "@/lib/intelligence/web-search";
+import { crawlWebsite } from "@/lib/intelligence/crawler";
+import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
 
@@ -351,7 +354,45 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       : [...priorTurns, { role: "user" as const, content: message }];
 
   const staticSystem = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`;
-  const dynamicContext = formatCompactedMemory(activeSession.compacted_summary) || undefined;
+  let liveResearchContext = "";
+
+  // Auto-run compliant live web search & website crawling when chatting with Intelligence Bot
+  if (resolved.botId === "intel") {
+    const urlsInMsg = (message.match(/https?:\/\/[^\s)>\]"']+/gi) ?? []).filter((u) => isPublicHttpsUrl(u)).slice(0, 2);
+    const wantsSearch = /\b(research|search|find|competitor|market|crawl|analyze|latest|trend|compare)\b/i.test(message);
+
+    const blocks: string[] = [];
+    if (urlsInMsg.length > 0) {
+      const crawls = await Promise.all(
+        urlsInMsg.map((u) => crawlWebsite({ url: u, maxPages: 3, maxDepth: 1 }).catch(() => null)),
+      );
+      for (const c of crawls) {
+        if (!c) continue;
+        for (const p of c.pages) {
+          blocks.push(
+            p.status === "ok"
+              ? `[CRAWLED PAGE: ${p.url}]\nTitle: ${p.title}\nHeadings: ${(p.headings ?? []).join(" | ")}\nExcerpt: ${(p.text_excerpt ?? "").slice(0, 1200)}`
+              : `[CRAWL STATUS: ${p.url}] -> ${p.status} (${p.error ?? ""})`,
+          );
+        }
+      }
+    }
+    if (wantsSearch) {
+      const searchRes = await webSearch({ query: message.slice(0, 220), maxResults: 5 }).catch(() => null);
+      if (searchRes && searchRes.results.length > 0) {
+        blocks.push(
+          `[LIVE WEB SEARCH (${searchRes.provider})]\n` +
+            searchRes.results.map((r) => `- ${r.title} (${r.url}): ${r.snippet}`).join("\n"),
+        );
+      }
+    }
+    if (blocks.length > 0) {
+      liveResearchContext = blocks.join("\n\n");
+    }
+  }
+
+  const memoryBlock = formatCompactedMemory(activeSession.compacted_summary);
+  const dynamicContext = [memoryBlock, liveResearchContext].filter(Boolean).join("\n\n") || undefined;
   const promptPayload: PromptPayload = {
     staticSystem,
     dynamicContext,
