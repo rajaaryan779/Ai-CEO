@@ -211,51 +211,51 @@ export function AgentAssetsPanel({
               ) : (
                 documents.map((doc) => (
                   <Card key={doc.id} className="border-border/80 bg-card/70">
-                    <CardContent className="flex flex-col gap-2 p-3.5 text-xs">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-foreground">{doc.title}</p>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <Badge variant="outline" className="text-[10px]">
-                              {doc.kind}
-                            </Badge>
-                            <Badge variant="secondary" className="text-[10px]">
-                              {doc.department}
-                            </Badge>
-                            <span className="font-mono text-[10px] text-muted-foreground">{doc.agent_key}</span>
-                          </div>
+                    <CardContent className="flex flex-col justify-between gap-3 p-4 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground" title={doc.title}>
+                          {doc.title}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className="text-[10px]">
+                            {doc.kind}
+                          </Badge>
+                          <Badge variant="secondary" className="text-[10px]">
+                            {doc.department}
+                          </Badge>
+                          <span className="font-mono text-[10px] text-muted-foreground">{doc.agent_key}</span>
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {doc.download_url && (
-                            <a
-                              href={doc.download_url}
-                              download
-                              className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:border-primary"
-                            >
-                              <Download className="size-3" />
-                              {doc.format?.toUpperCase() ?? "Download"}
-                            </a>
-                          )}
-                          {allowAskAgent && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                attachAssetToAgentChat(
-                                  doc.title,
-                                  `[Document: ${doc.title} (${doc.kind})]\n${doc.excerpt}${doc.download_url ? `\nDownload URL: ${doc.download_url}` : ""}`,
-                                )
-                              }
-                              className="h-7 gap-1 px-2 text-[11px]"
-                            >
-                              <MessageSquare className="size-3" />
-                              Ask Agent
-                            </Button>
-                          )}
-                        </div>
+                        <p className="mt-2 line-clamp-2 text-[11px] text-muted-foreground">{doc.excerpt}</p>
                       </div>
-                      <p className="line-clamp-2 text-[11px] text-muted-foreground">{doc.excerpt}</p>
+                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-2.5">
+                        {doc.download_url && (
+                          <a
+                            href={doc.download_url}
+                            download
+                            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:border-primary"
+                          >
+                            <Download className="size-3" />
+                            {doc.format?.toUpperCase() ?? "Download"}
+                          </a>
+                        )}
+                        {allowAskAgent && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              attachAssetToAgentChat(
+                                doc.title,
+                                `[Document: ${doc.title} (${doc.kind})]\n${doc.excerpt}${doc.download_url ? `\nDownload URL: ${doc.download_url}` : ""}`,
+                              )
+                            }
+                            className="h-7 gap-1 px-2.5 text-[11px]"
+                          >
+                            <MessageSquare className="size-3" />
+                            Ask Agent
+                          </Button>
+                        )}
+                      </div>
                     </CardContent>
                   </Card>
                 ))

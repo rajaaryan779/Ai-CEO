@@ -13,6 +13,7 @@ import {
   DollarSign,
   FileText,
   GitBranch,
+  Image as ImageIcon,
   KeyRound,
   Plus,
   RefreshCw,
@@ -147,6 +148,15 @@ export function AgentDetailPage({
 
   // Handoff Targets
   const [handoffs, setHandoffs] = useState<string[]>(bot.handoff_targets);
+
+  // Tab state ("workspace" | "documents" | "media")
+  const [agentTab, setAgentTab] = useState<"workspace" | "documents" | "media">("workspace");
+
+  useEffect(() => {
+    const switchToChat = () => setAgentTab("workspace");
+    window.addEventListener("aiceo:attach-context", switchToChat);
+    return () => window.removeEventListener("aiceo:attach-context", switchToChat);
+  }, []);
 
   // Save state
   const [saving, setSaving] = useState(false);
@@ -430,7 +440,60 @@ export function AgentDetailPage({
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-3">
+      <div className="border-b border-border bg-card/40 px-6">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setAgentTab("workspace")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
+              agentTab === "workspace"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <Bot className="size-3.5" />
+            Workspace &amp; Chat
+          </button>
+          <button
+            type="button"
+            onClick={() => setAgentTab("documents")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
+              agentTab === "documents"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <FileText className="size-3.5" />
+            Documents
+          </button>
+          <button
+            type="button"
+            onClick={() => setAgentTab("media")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
+              agentTab === "media"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <ImageIcon className="size-3.5" />
+            Media
+          </button>
+        </div>
+      </div>
+
+      {agentTab === "documents" && (
+        <div className="mx-auto max-w-7xl px-6 py-6">
+          <AgentAssetsPanel mode="documents" fixedAgentKey={`marketing:${bot.id}`} allowAskAgent />
+        </div>
+      )}
+
+      {agentTab === "media" && (
+        <div className="mx-auto max-w-7xl px-6 py-6">
+          <AgentAssetsPanel mode="media" fixedAgentKey={`marketing:${bot.id}`} allowAskAgent />
+        </div>
+      )}
+
+      <main className={agentTab === "workspace" ? "mx-auto grid max-w-7xl gap-6 px-6 py-6 lg:grid-cols-3" : "hidden"}>
         {/* Left 2 Columns: Paperclip Configuration */}
         <form onSubmit={handleSaveAll} className="flex flex-col gap-6 lg:col-span-2">
           {/* 1. Identity & Reporting */}
@@ -1085,17 +1148,6 @@ export function AgentDetailPage({
                 <span className="font-medium text-foreground">Outputs:</span> {bot.outputs}
               </p>
             </div>
-          </section>
-
-          <section className="rounded-xl border border-border bg-card p-5">
-            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">
-              Documents, Media &amp; Work Notifications
-            </h2>
-            <AgentAssetsPanel
-              mode="both"
-              fixedAgentKey={`marketing:${bot.id}`}
-              allowAskAgent
-            />
           </section>
 
           <AgentChatPanel agentKey={`marketing:${bot.id}`} agentName={bot.display_name} />
