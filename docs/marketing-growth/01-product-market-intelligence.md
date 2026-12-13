@@ -6,9 +6,49 @@
 
 ---
 
+## Implementation Status (as of 2026-12-11)
+
+This spec was written as a plan. Much of it is now built as the **Intelligence Bot** (`intel`), with 17 tools. `docs/intelligence-bot.md` is the authoritative reference for those tools (params, outputs, sources, limits). In short:
+
+**Built**
+- **Bot and tools:** the bot is defined in `lib/marketing/bots.ts` and its tools are registered in `REGISTRY.marketing.tools` (`lib/agents/registry.ts`). Operating instructions are in `lib/marketing/skills/intel.md`.
+  - `lib/tools/intelligence.ts`: `analyze_competitors`, `monitor_competitors`, `mine_market_reviews`, `synthesize_market_gaps`, `propose_messaging_house`, `define_kpi_tree`, `web_search`, `crawl_website`, `deep_research`, `ingest_product_surface`.
+  - `lib/tools/intelligence-signals.ts`: `expand_keywords`, `track_competitor_pricing`, `detect_site_changes`, `content_gap_analysis`, `monitor_news_and_mentions`, `listen_community`, `hiring_signals`.
+- **Engines (`lib/intelligence/`):** the robots- and sitemap-aware crawler (`crawler.ts`, `robots.ts`, `html-extract.ts`, `tech-detect.ts`, `url-safety.ts`) and the web-search chain (`web-search.ts`, which tries OpenSERP → SearXNG → Serper → Brave → Tavily → keyless HTML engines → Claude CLI WebSearch → DuckDuckGo Instant Answer/Wikipedia). Also:
+  - competitor analysis and reports: `competitor-analysis.ts`, `competitor-report.ts`, `competitors.ts`, `deliverables.ts` (md/html/doc/json files under `.local-data/deliverables/`);
+  - ODI scoring: `odi.ts`;
+  - signal parsers: `keywords.ts`, `pricing.ts`, `site-changes.ts`, `news.ts`, `community.ts`, `hiring.ts`, `signals-fetch.ts`.
+- **Schema:**
+  - `supabase/migrations/20261207000000_marketing_intelligence.sql` creates `document_chunks` (pgvector + tsvector), the `search_documents_hybrid` RRF (k=60) RPC, `claims_library`, `competitors`, `competitor_snapshots`, `market_gaps` and `kpi_tree_nodes`, and adds `documents.version` / `approved_at`.
+  - `20261213000000_competitors_domain.sql` makes `competitors.domain` the per-business upsert key.
+  - `20261214010000_intel_signals.sql` creates `intel_snapshots`.
+  - The knowledge graph / RAG tables come from `20261214000000_knowledge_graph_rag.sql` (see `docs/knowledge-rag.md`).
+- **Grounding the CEO:** `intelligenceBrief` (`lib/knowledge/search.ts`) feeds the top 3 open `market_gaps` and up to 5 active claims into `planForObjective` (`lib/agents/ceo.ts`). `searchHybridKnowledge` calls `search_documents_hybrid` and falls back to `search_documents`.
+- **Claims gate:** `checkPolicy` (`lib/policy/check.ts`) denies a public tool when the business has claims and the draft contains ungrounded or expired claims (`validateClaims`, `lib/marketing/claims.ts`). Claims are listed and edited through `app/api/marketing/claims/route.ts`.
+- **Workflow:** `workflows/intelligence.ts` has only a stub, `refreshIntelligenceWorkflow`, which counts snapshots and logs an `intelligence_refresh` event.
+
+**Differs from this plan**
+- **No paid crawl or SERP connectors.** There is no Firecrawl, DataForSEO or SerpApi connector (`lib/connectors/firecrawl.ts` and `serp.ts` do not exist). Crawling and search use the in-house crawler and the free/optional-key search chain.
+- **Simpler tables than §4.1.**
+  - `claims_library` is `(claim_text, metric_value, source_ref, status active|retired, expires_at)`, with no may_say/never_say split or `evidence_type`.
+  - `competitor_snapshots` is `(competitor_id, url, content_hash, summary)`, with no `snapshot_type` or `structured_data`.
+  - `market_gaps` is `(job_statement, segment, importance, satisfaction, opportunity_score, search_keyword, status open|targeted|dismissed)`, and the score is computed in code, not a generated column.
+  - `kpi_tree_nodes` is `(parent_id, name, metric, driver_type, target_value)`.
+- **Simpler review mining.** `mine_market_reviews` collects review-site search evidence and logs themes as an event. It does no ABSA scoring and writes no `competitor_review_themes` table.
+
+**Not built yet**
+- Tables: `competitor_serp_share` (SoV) and `competitor_review_themes`.
+- Product surface: structured ICP / pricing extraction and the profile-drift check in `ingest_product_surface`, which today indexes a summary plus an optional crawl.
+- Policy: the never-say → `banned_phrases` sync, the `require_approval` seeds for `propose_messaging_house` / `define_kpi_tree` (today a tool needs approval only if the bot's `approval_tools` names it or a user rule requires it), and `api_spend` events.
+- Prompting: binding `predicted_effect.metric` to `kpi_tree_nodes`.
+- Workflows: the weekly and monthly ones in §4.5.
+- UI: Messaging House diff and KPI tree editor.
+
+---
+
 ## 1. Executive Overview & Empirical Benchmarks
 
-In Ai-CEO, **Marketing** is the strategy and voice layer (`docs/departments/marketing.md` §1), while the **CEO** (`lib/agents/ceo.ts`) decomposes founder objectives into concrete department tasks via `planForObjective`. Today, agents rely on a flat `businesses.profile` JSON object (`lib/company/profile.ts`) and keyword-only Postgres full-text search (`search_documents` in `supabase/migrations/20261124080000_knowledge.sql`). Without structured, continuously refreshed **Product & Market Intelligence**, plans risk generic positioning, unsubstantiated claims, and blind spots against competitors.
+In Ai-CEO, **Marketing** is the strategy and voice layer (`docs/departments/marketing.md` §1), while the **CEO** (`lib/agents/ceo.ts`) decomposes founder objectives into concrete department tasks via `planForObjective`. When this spec was written, agents relied on a flat `businesses.profile` JSON object (`lib/company/profile.ts`) and keyword-only Postgres full-text search (`search_documents` in `supabase/migrations/20261124080000_knowledge.sql`). Without structured, continuously refreshed **Product & Market Intelligence**, plans risk generic positioning, unsubstantiated claims, and blind spots against competitors.
 
 ### Industry Benchmarks & Empirical Grounding (2024–2026)
 
@@ -143,6 +183,8 @@ sequenceDiagram
 | **Content & Launch Cadence** | RSS/sitemap polling + Firecrawl blog index parsing to classify competitor content into Hero / Hub / Help (`docs/departments/marketing.md` §2). | Bi-weekly | `competitor_snapshots.content_velocity` |
 | **Review Mining (ABSA)** | Compliant ingestion from G2/Capterra (official Buyer Intent / syndication APIs or compliant scraping APIs with PII stripped). **Aspect-Based Sentiment Analysis (ABSA)** scores 5 B2B aspects: *Pricing, Support/Onboarding, Reliability/Performance, Integrations/API, UI/UX*. | Monthly | `competitor_review_themes` (`aspect`, `sentiment_score`, `mention_count`, `switch_signal_score`, `anonymized_quote`) |
 
+> **As built:** positioning diffs come from `monitor_competitors` (headings) and `track_competitor_pricing` (plan prices and Wayback history). Content cadence comes from `detect_site_changes` (sitemap diffs) and `content_gap_analysis`. SERP evidence comes from `analyze_competitors`, which classifies page types and SERP consensus but has no SoV or search volumes. Review signals come from `mine_market_reviews` (search evidence only, no ABSA). Additional signals not in this table are `monitor_news_and_mentions`, `listen_community` and `hiring_signals`.
+
 **Switch-Signal Scoring (1–5):** Reviews mentioning migration intent (*"looking to switch"*, *"priced out"*, *"support ghosted"*) receive a high switch-signal score and feed Sales battlecards (`draft_sales_asset`) and Marketing comparison pages.
 
 ---
@@ -194,6 +236,8 @@ sequenceDiagram
 
 ### 4.1 Postgres Schema Extensions (`supabase/migrations/`)
 
+> **Built differently:** the tables below shipped, in simpler form, in `20261207000000_marketing_intelligence.sql` (see Implementation Status). The column lists here are the original design.
+
 Create a new migration (e.g., `20261201000000_product_market_intelligence.sql`):
 
 1. **Hybrid Search (`pgvector` + `tsvector` RRF)**:
@@ -214,18 +258,18 @@ Create a new migration (e.g., `20261201000000_product_market_intelligence.sql`):
 6. **KPI Tree (`kpi_tree_nodes`)**:
    - `(id uuid pk, business_id uuid fk, metric_key text not null, label text not null, driver_type text check (driver_type in ('north_star', 'breadth', 'depth', 'frequency', 'quality')), parent_id uuid references kpi_tree_nodes(id), owner_department text, target_value numeric, benchmark_p50 numeric, benchmark_p90 numeric, unique (business_id, metric_key))`
 
-### 4.2 New `REGISTRY` Tools (`lib/agents/registry.ts`)
+### 4.2 `REGISTRY` Tools (`lib/agents/registry.ts`), as built
 
-Per `docs/departments/marketing.md` §3, keep intelligence sub-roles inside `REGISTRY.marketing.tools` (all non-public except `propose_messaging_house` which requires founder approval) until prompt size warrants splitting into a dedicated `intelligence` department:
+The intelligence tools live in `REGISTRY.marketing.tools`, not in a separate department. All of them are non-public. None needs approval by default: a tool is held for approval only when the bot's `approval_tools` names it or a user rule requires it. The six tools this plan proposed now have these signatures (the other 11 are in `docs/intelligence-bot.md`):
 
-| Tool Name | Params | Public? | Default Policy | What It Does |
-|---|---|---|---|---|
-| `ingest_product_surface` | `{url?, include_repo_docs?}` | No | `allow` | Crawls `profile.website` via Firecrawl, extracts ICPs/pricing/value props, flags `profile` drift. |
-| `monitor_competitors` | `{competitor_id?, mode: 'pricing' \| 'serp' \| 'all'}` | No | `allow` | Runs Firecrawl diff & DataForSEO SERP share check; writes `competitor_snapshots`. |
-| `mine_market_reviews` | `{competitor_id, source: 'g2' \| 'capterra' \| 'community'}` | No | `allow` | Runs ABSA + switch-signal scoring on review feeds; strips PII; updates `competitor_snapshots`. |
-| `synthesize_market_gaps` | `{segment?}` | No | `allow` | Computes JTBD/ODI opportunity scores & persona-use-case wedges into `market_gaps`. |
-| `propose_messaging_house` | `{section, change_summary, body, claims[]}` | No | `require_approval` | Inserts new `documents` (`kind = 'messaging'`, `version + 1`, unapproved) + `claims_library` drafts for founder sign-off. |
-| `define_kpi_tree` | `{north_star_metric, inputs: [...]}` | No | `require_approval` | Updates `kpi_tree_nodes` and syncs `profile.north_star_metric`. |
+| Tool Name | Params (as registered) | What It Does Today |
+|---|---|---|
+| `ingest_product_surface` | `{url?, summary, title?}` | Indexes product facts (optionally from a crawl of `url`) as a `sop` document with knowledge chunks. |
+| `monitor_competitors` | `{}` for all tracked, or `{name, domain, url?, summary?}` | Re-reads a competitor page and reports headings added or removed since the last `competitor_snapshots` row. |
+| `mine_market_reviews` | `{competitor_name, themes?}` | Searches G2 / Capterra / Trustpilot / Clutch evidence and logs a `market_reviews_mined` event. |
+| `synthesize_market_gaps` | `{}` or `{gaps: [{job_statement, segment, importance, satisfaction, search_keyword?}]}` | ODI-scores the gaps into `market_gaps`. With `{}`, the model drafts the gaps from saved research. |
+| `propose_messaging_house` | `{}` or `{title, body, claims?: [{claim_text, metric_value?, source_ref}]}` | Saves a versioned `messaging` document and `claims_library` rows. |
+| `define_kpi_tree` | `{nodes: [{name, metric, driver_type, target_value?}]}` | Saves `kpi_tree_nodes`. |
 
 ### 4.3 Feeding `planForObjective` & Messaging House
 
@@ -247,13 +291,15 @@ Per `docs/departments/marketing.md` §3, keep intelligence sub-roles inside `REG
 
 ### 4.5 Durable Workflows (`workflows/`)
 
-Create `workflows/intelligence.ts` using `"use workflow"` and `"use step"` (matching `workflows/task-run.ts`):
+*(Planned. `workflows/intelligence.ts` exists, but holds only the `refreshIntelligenceWorkflow` stub.)*
+
+Extend `workflows/intelligence.ts` using `"use workflow"` and `"use step"` (matching `workflows/task-run.ts`):
 - `weeklyCompetitorWatchWorkflow(businessId)`: Runs `monitor_competitors` -> checks for pricing/positioning diffs -> logs `competitor_alert` event if significant -> notifies Marketing lead.
 - `monthlyGapAndMessagingWorkflow(businessId)`: Runs `mine_market_reviews` -> `synthesize_market_gaps` -> checks if `messaging` doc is >90 days old or contradicts `profile` -> triggers `propose_messaging_house` if stale.
 
 ### 4.6 Connectors & UI Pages
 
-- **Connectors (`lib/connectors/`)**:
+- **Connectors (`lib/connectors/`)** *(planned, not built; the in-house crawler and search chain in `lib/intelligence/` are used instead)*:
   - `lib/connectors/firecrawl.ts`: Wraps Firecrawl `/v1/scrape` & `/v1/crawl`; **dry-run mode** when `FIRECRAWL_API_KEY` is unset (matching `linkedin.ts` and `email.ts`).
   - `lib/connectors/serp.ts`: Wraps DataForSEO SERP Standard Queue (bulk) and SerpApi (live); dry-run mode when keys are unset.
   - **MCP (`lib/mcp/`)**: Support optional OAuth/API-key MCP servers for GitHub (repo docs), Notion (product specs), and G2 Buyer Intent.
@@ -278,6 +324,8 @@ Create `workflows/intelligence.ts` using `"use workflow"` and `"use step"` (matc
 ---
 
 ## 6. Phased Implementation Roadmap (MVP → Production)
+
+> **Progress:** Phase 1 is partly done: the tables, the hybrid RPC and the claims gate exist, but banned-phrase sync does not. Phase 2 is partly done: the `ingest_product_surface` and `define_kpi_tree` tools and the `kpi_tree_nodes` table exist, but Firecrawl and the `/company` KPI UI do not. Phase 3 is done without paid connectors (`monitor_competitors`, `analyze_competitors`, the signal tools); there is no `competitor_alert` event or weekly workflow. Phase 4 is partly done: `market_gaps`, `synthesize_market_gaps` and the gap/claim context in `planForObjective` exist, but ABSA and the monthly workflow do not.
 
 | Phase | Deliverables | Verification / Acceptance Criteria |
 |---|---|---|

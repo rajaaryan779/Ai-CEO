@@ -6,6 +6,30 @@
 
 ---
 
+## Implementation Status (as of 2026-12-11)
+
+This is a plan; only the basic SEO loop is built. The SEO / GEO / AEO Bot (`seo` in `lib/marketing/bots.ts`) has two default tools.
+
+**Built**
+- **`draft_seo_article`** `{keyword, product_url?, product_name?, angle?}` (`lib/tools/marketing.ts`): writes a 1,000–1,500-word article with a FAQ and 2–4 internal links, grounded in company data and knowledge. It clips the SEO title to 60 characters and the meta description to 155 (`lib/marketing/seo.ts`), adds a call to action, and saves a `content_items` draft (`kind='article'`, `channel='wordpress'`, `seo` jsonb from `20261126110000_seo_articles.sql`).
+- **`plan_seo_refresh`** `{url, keyword?}`: fetches one of the company's own https pages, outlines it (`pageOutline`), and returns a plain-text refresh plan.
+- **`publish_article`** `{content_id}` (publisher bot, public): only an approved draft goes out (with expert sign-off when the business is regulated), at most 2 articles per day. It posts to the WordPress REST API with the Rank Math title, description and focus keyword (`lib/connectors/wordpress.ts`, env `WORDPRESS_URL` / `WORDPRESS_USER` / `WORDPRESS_APP_PASSWORD`, draft status unless `WORDPRESS_POST_STATUS=publish`). Without keys it is a dry run.
+- **Publish gate:** `checkPolicy` checks banned phrases and other rules, and checks claims against `claims_library` (`lib/policy/check.ts`).
+- **SEO inputs from the Intelligence Bot** (see `docs/intelligence-bot.md`):
+  - `expand_keywords` builds a keyword universe tagged by intent and clustered by head term, with no volumes.
+  - `content_gap_analysis` compares sitemap topics.
+  - `analyze_competitors` gives SERP page-type consensus, on-page SEO scoring (title / meta / H1 / schema / https) and content-quality scoring.
+  - `crawl_website` reads pages and tech stack.
+- **Connections:** GSC and GA4 credential forms exist in `lib/marketing/connector-schemas.ts` (stored in `department_connections`), but no code reads Search Console or CrUX data yet.
+
+**Not built yet**
+- **Tables:** `seo_keywords`, `ai_citation_checks`, `cwv_snapshots`; and the `content_items.schema_jsonld`, `geo_score`, `aeo_checks`, `author_member_id` and `last_refreshed_at` columns.
+- **Tools:** `cluster_keywords`, `audit_technical_seo`, `generate_llms_txt`, `publish_llms_txt`, `probe_ai_citations`.
+- **Gate checks and output:** GEO scoring, JSON-LD generation and the GEO/AEO gate rules, the minimum-internal-link gate, and the E-E-A-T author check.
+- **Telemetry and workflows:** `lib/connectors/gsc.ts`, `workflows/seo-sync.ts`, `app/llms.txt/route.ts`, IndexNow, the `ai_citation_share_pct` KPI, and the `seo_geo_aeo` review facts.
+
+---
+
 ## 1. Executive Overview & 2025–2026 Empirical Benchmarks
 
 Traditional search engine optimization (SEO) was built for a "10 blue links" world where ranking #1 guaranteed ~25–30% of search clicks. In 2025–2026, discovery has fragmented across **traditional search (Google, Bing)**, **zero-click answer features (Featured Snippets, People Also Ask)**, and **generative AI engines (Google AI Overviews, ChatGPT Search, Perplexity, Claude)**.
@@ -280,6 +304,8 @@ Add a new migration extending `content_items` and creating three telemetry/plann
 
 ### 4.2 REGISTRY Tools (`lib/agents/registry.ts` & `lib/tools/marketing.ts`)
 
+> Today `draft_seo_article`, `plan_seo_refresh` and `publish_article` exist with the params in the Implementation Status. The *(enhanced)* behaviour and every *(new)* tool below are still planned.
+
 Keep `REGISTRY.marketing` as the owner (`lib/policy/scopes.ts` requires unique tool names per department):
 
 | Tool Name | Public? | Params | Responsibility |
@@ -318,7 +344,7 @@ Add a scheduled/durable workflow using Vercel `workflow` (`"use workflow"` / `"u
 ### 4.5 Connectors & Endpoints (`lib/connectors/`, `app/`)
 
 - **`lib/connectors/gsc.ts`:** Google Search Console OAuth 2.0 client (`https://www.googleapis.com/auth/webmasters.readonly` scope, token stored via `lib/mcp/oauth.ts` pattern or encrypted business connection) + CrUX API client (`CRUX_API_KEY`).
-- **`lib/connectors/wordpress.ts`:** Extend `Article` payload in `createWordPressPost` to pass `schema_jsonld` (via custom REST meta field or embedded `<script type="application/ld+json">` when permitted by WP theme/plugin) alongside `rank_math_title`, `rank_math_description`, and `rank_math_focus_keyword`.
+- **`lib/connectors/wordpress.ts`:** *(It already sends `rank_math_title`, `rank_math_description` and `rank_math_focus_keyword`; `schema_jsonld` is still to add.)* Extend `Article` payload in `createWordPressPost` to pass `schema_jsonld` (via custom REST meta field or embedded `<script type="application/ld+json">` when permitted by WP theme/plugin) alongside `rank_math_title`, `rank_math_description`, and `rank_math_focus_keyword`.
 - **`app/llms.txt/route.ts`:** Next.js Route Handler serving the approved `llms.txt` document with `Content-Type: text/markdown; charset=utf-8` and `Cache-Control: public, max-age=3600`.
 
 ### 4.6 UI & Reporting (`lib/marketing/review.ts`, `lib/kpis/metrics.ts`, `app/`)

@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AgentChatPanel } from "@/components/agent-chat-panel";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
+import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 
@@ -482,7 +483,13 @@ export function AgentDetailPage({
       </div>
 
       {agentTab === "documents" && (
-        <div className="mx-auto max-w-7xl px-6 py-6">
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-6">
+          <KnowledgeBase
+            scope="agent"
+            agentKey={`marketing:${bot.id}`}
+            title={`${bot.name} knowledge base`}
+            description="Private to this agent. It also reads the Marketing and company databases according to the department's knowledge scope."
+          />
           <AgentAssetsPanel mode="documents" fixedAgentKey={`marketing:${bot.id}`} allowAskAgent />
         </div>
       )}

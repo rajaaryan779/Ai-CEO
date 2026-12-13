@@ -7,6 +7,30 @@
 
 ---
 
+## Implementation Status (as of 2026-12-11)
+
+This spec is mostly a plan. The Social & CMS Publisher bot (`publisher` in `lib/marketing/bots.ts`) has four public tools in `lib/tools/marketing.ts`. Each takes `{content_id}` of an approved draft, goes through `checkPolicy` (publish gate, claims check, `publish_gate` event) and `assertSignedOff` (for regulated businesses), and logs a `publish_attempt` event.
+
+**Built**
+- **`publish_article`:** WordPress REST `POST /wp-json/wp/v2/posts` with Rank Math meta (`lib/connectors/wordpress.ts`). Credentials come from env (`WORDPRESS_URL`, `WORDPRESS_USER`, `WORDPRESS_APP_PASSWORD`; the post is a draft unless `WORDPRESS_POST_STATUS=publish`). Limit: 2 per day. Without keys it is a dry run.
+- **`publish_social_post`:** **LinkedIn only**, text only (`lib/connectors/linkedin.ts`, env `LINKEDIN_ACCESS_TOKEN` / `LINKEDIN_AUTHOR_URN`). Limit: 2 posts per channel per UTC day. Any other channel fails with "no … connector yet".
+- **`send_newsletter`:** sends through Resend (`lib/connectors/email.ts`, `RESEND_API_KEY` / `NEWSLETTER_FROM`) to consented, non-suppressed subscribers, with signed unsubscribe links (`lib/connectors/unsubscribe.ts`, `app/api/unsubscribe`) and the postal address.
+- **`reply_in_community`:** always a dry run (`lib/connectors/community.ts`).
+- **Connection forms:**
+  - `lib/marketing/connector-schemas.ts` defines forms for facebook, instagram, threads, youtube, linkedin, x, wordpress, blogspot, custom_webhook, meta_ads, ga4, gsc, resend and custom_llm_endpoint. They are saved (secrets masked) in `department_connections` and tested by `app/api/marketing/connections/test/route.ts`.
+  - YouTube, Facebook and Instagram channels can be discovered (`lib/marketing/channel-discovery.ts`).
+  - **The publish tools do not read these saved connections yet; they use the env vars above.**
+- **Scheduling fields:** `content_items.scheduled_for`, `idempotency_key`, `utm_params` (`20261207010000_marketing_workspace.sql`), and `post_format`, `media_urls text[]`, `video_url` (`20261210000000_agent_secrets_and_run_policy.sql`) exist. Posts are scheduled by hand in the planner, but no workflow publishes at `scheduled_for`.
+- **MCP:** MCP servers (`lib/mcp/`, `/connections`) assigned to an agent add their tools to its tool list; tools from a server marked "can publish" are treated as public, and `checkPolicy` checks their text arguments (`textOfArgs`).
+
+**Not built yet**
+- **Social:** the `social_accounts` table and the social OAuth routes, the `lib/connectors/social/` `SocialConnector`, and the X and Instagram connectors. LinkedIn images and documents.
+- **CMS:** the `lib/connectors/cms/` adapters (Ghost, Webflow, MDX PR) and WordPress `featured_media`.
+- **Tools:** `schedule_social_post`, `generate_og_asset`, `submit_indexnow`.
+- **Data and workflows:** `external_id`, `json_ld`, `geo_score`, the `scheduled` / `publishing` statuses, `social_metrics`, `workflows/social-publish.ts`, `token-refresh.ts`, `social-metrics.ts`, and the GA4 Measurement Protocol.
+
+---
+
 ## 1. Executive Overview & Empirical Benchmarks (2025–2026)
 
 Ai-CEO currently includes dry-run-capable stubs for WordPress ([`lib/connectors/wordpress.ts`](../../lib/connectors/wordpress.ts)) and LinkedIn text-only posts ([`lib/connectors/linkedin.ts`](../../lib/connectors/linkedin.ts)), alongside a code-enforced Publish Gate ([`lib/policy/check.ts`](../../lib/policy/check.ts)) and an OAuth 2.0 + PKCE pattern for hosted MCP servers ([`lib/mcp/oauth.ts`](../../lib/mcp/oauth.ts)).
@@ -213,7 +237,7 @@ To support production company and founder accounts:
 1. **`social_accounts` (Service-Role Only, mirroring `mcp_oauth`):**
    - `id uuid primary key`, `business_id uuid references businesses(id) on delete cascade`, `provider text check (provider in ('linkedin', 'x', 'instagram'))`, `account_urn text not null` (e.g. `urn:li:organization:123`, X `user_id`, IG `ig_user_id`), `account_type text check (account_type in ('personal', 'organization', 'business', 'creator'))`, `display_name text`, `scopes text[]`, `tokens jsonb` (access + refresh tokens), `access_expires_at timestamptz`, `refresh_expires_at timestamptz`, `status text check (status in ('connected', 'expiring', 'expired', 'revoked'))`, `updated_at timestamptz`.
    - `alter table social_accounts enable row level security; revoke all on social_accounts from anon, authenticated;`
-2. **`content_items` Extensions:**
+2. **`content_items` Extensions:** *(`scheduled_for`, `idempotency_key` (not unique) and `media_urls` (as `text[]`) already exist.)*
    - Add `scheduled_for timestamptz`, `idempotency_key text unique`, `external_id text`, `cms_target text`, `media_urls jsonb`, `json_ld jsonb`, `geo_score numeric`.
    - Extend `status` check constraint to include `'scheduled'` and `'publishing'`.
 3. **`social_metrics` Table:**

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEPARTMENT_IDS } from "@/lib/agents/registry";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
 
 export const PlanSchema = z.object({
   tasks: z
@@ -8,6 +9,9 @@ export const PlanSchema = z.object({
         agent: z.enum([...DEPARTMENT_IDS, "human"] as [string, ...string[]]),
         // Only for agent "human": the team member's name.
         assignee: z.string().optional(),
+        // Only for agent "marketing": the specialist bot that should do it. An
+        // unknown id is dropped rather than failing the whole plan.
+        bot_id: z.enum(MARKETING_BOTS.map((b) => b.id) as [string, ...string[]]).optional().catch(undefined),
         description: z.string().describe("A concrete, single action for the agent to take"),
         priority: z.enum(["critical", "high", "medium", "low"]),
         predicted_effect: z.object({

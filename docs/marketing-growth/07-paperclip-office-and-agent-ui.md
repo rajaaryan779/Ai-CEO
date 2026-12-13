@@ -1,8 +1,27 @@
 # 07 — Paperclip Visual Office, Org Hierarchy & Standalone Agent Workspace UI Blueprint
 
-> **Status:** Research & Extraction Specification (No Ai-CEO source code modified)  
+> **Status:** Research & Extraction Specification; part of the target UI is now built differently (see §0). Last checked against code: 2026-12-11.  
 > **Inspected Source:** `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron`  
 > **Target Repository:** `f:\Ai-CEO` (Next.js 16.4 App Router, React 19, Tailwind CSS v4, `motion`, `@base-ui/react`, Supabase)
+
+---
+
+## 0. What Ai-CEO Built (2026-12-11)
+
+Ai-CEO did not port the Paperclip components below one-to-one. What exists:
+
+| Planned here | Built instead | Where |
+|---|---|---|
+| Standalone department workspace | `/departments/marketing` (full-screen, `data-standalone`), opened from the Marketing node of `OrgMap`. Tabs: Employee Room, Employees & Hierarchy, Planner & Scheduler, Database & RAG, Connectors, Department Settings, Collab & Feedback | `app/departments/marketing/page.tsx`, `components/marketing/workspace-shell.tsx`, `lib/marketing/workspace.ts` |
+| `DepartmentOfficeCanvas` with bot desks | **Employee Room**: a pixel-art office canvas (sprites, pathfinding, desk state machine), so Ai-CEO does use the "bots at desks" style that Paperclip does not | `components/marketing/office-room.tsx`, `components/marketing/pixel-office/*` |
+| Per-bot live status | `deriveBotStatus` in `lib/marketing/bots.ts` gives `working`, `awaiting`, `queued`, `idle` or `paused` from task status (matched on the bot's tool names/id in the task description) and the bot's enabled flag; computed in code | `lib/marketing/bots.ts`, `lib/marketing/workspace.ts` |
+| Click-on-bot behaviour | Clicking a bot opens its own window (`window.open`) at `/departments/marketing/agents/[botId]` (CEO → `/agents/ceo`, Marketing Head → `/agents/marketing`). The bot page has tabs Workspace & Chat, Documents, Media, plus settings sections (identity, adapter/model/per-agent key, instructions, run policy, credit cap, tool permissions, live runs) | `app/departments/marketing/agents/[botId]/page.tsx`, `components/marketing/agent-detail-page.tsx` |
+| `BotInspectorDrawer` | `BotSettingsDrawer` slide-over in the workspace (settings, not a live-events inspector) | `components/marketing/bot-settings-drawer.tsx` |
+| Pan/zoom `OrgHierarchyCanvas` | **Employees & Hierarchy** tab: a static tree (Human Supervisor + AI CEO → "Marketing Lead" → bots, each linking to its bot page); no pan/zoom | `components/marketing/org-hierarchy.tsx` |
+| Bot-to-bot trace | **Collab & Feedback** tab shows the `marketing_handoffs` trace | `components/marketing/collab-loop.tsx` |
+| `sub_agent_id` on tasks (§5.1) | `tasks.bot_id` (plus `priority`, `delegated_by`) | `supabase/migrations/20261211000000_agent_chat_and_task_priority.sql` |
+
+Still not built: `components/agent-status-capsule.tsx`, `components/agent-capsule.tsx`, `components/bot-inspector-drawer.tsx`, `components/org-hierarchy-canvas.tsx`, the `.hb-pulse` / `.hb-blink` / `.agent-cap-*` CSS, the `List | Hierarchy` toggle on `/agents`, and the 64px collapsible rail in `SiteHeader`. `MarketingOffice` (`components/marketing-office.tsx`) is still rendered on `/agents/marketing`; `components/marketing/three-office.tsx` exists but nothing renders it.
 
 ---
 
@@ -123,7 +142,7 @@ Paperclip avoids visual clutter on deep workspaces using a **3-tier shell** (`La
 
 ### 4.2 Security & Guardrail Audit
 1. **No Secret/Path Leakage:** Paperclip's `AgentDetail.tsx` uses `redactHomePathUserSegments` and `redactCommandSecretText` before rendering tool/transcript output. Ai-CEO's bot inspector drawer must never render raw `events.payload` secrets or `env` values—only sanitized summaries and `content_items` previews.
-2. **Policy Engine & Publish Gate Integrity:** Interactive buttons inside any bot desk/drawer (e.g., *"Run task"* or *"Approve draft"*) must **never** call connector functions directly. They must route through `POST /api/approvals` or `runSingleTaskWorkflow` -> `checkPolicy` (`lib/policy/check.ts`) so `public: true` tools still enforce the `content_items` Publish Gate.
+2. **Policy Engine & Publish Gate Integrity:** Interactive buttons inside any bot desk/drawer (e.g., *"Run task"* or *"Approve draft"*) must **never** call connector functions directly. They must route through `POST /api/tasks/[id]/approve` (or `/reject`) or `runSingleTaskWorkflow` -> `checkPolicy` (`lib/policy/check.ts`) so `public: true` tools still enforce the `content_items` Publish Gate.
 3. **SSR & Hydration Safety:** Paperclip's `SidebarContext.tsx` accesses `window.localStorage` and `window.matchMedia`. In Next.js 16, all such hooks must live in `"use client"` components with `typeof window !== "undefined"` guards and `useEffect` hydration to avoid SSR mismatches.
 4. **XSS Prevention:** Avoid `dangerouslySetInnerHTML`. Render bot descriptions and draft previews as plain text or sanitized React nodes.
 
@@ -135,10 +154,10 @@ Ai-CEO already has `OrgMap` (`components/org-map.tsx`), `MarketingOffice` (`comp
 
 ### 5.1 Database & Data Layer (No Breaking Schema Changes)
 - **Existing Tables Used:** `tasks` (`agent`, `status`), `events` (`agent`, `type`, `payload`, `created_at`), `content_items` (`id`, `title`, `kind`, `channel`, `status`), `claims_library`, `market_gaps`, `mcp_servers` + `mcp_tools`.
-- **Optional Additive Column (Phase 2):** Add `sub_agent_id text` (nullable) to `tasks` or store `bot_role` in `events.payload` so individual specialized bots inside `MarketingOffice` (e.g., `intel`, `seo`, `creative`, `scheduler`, `publisher`, `analytics`) show real per-bot live status (`running` / `awaiting` / `idle`) instead of a single department-wide `isWorking` boolean.
+- **Optional Additive Column (Phase 2):** Add `sub_agent_id text` (nullable) to `tasks` or store `bot_role` in `events.payload` so individual specialized bots inside `MarketingOffice` (e.g., `intel`, `seo`, `creative`, `scheduler`, `publisher`, `analytics`) show real per-bot live status (`running` / `awaiting` / `idle`) instead of a single department-wide `isWorking` boolean. **Built as `tasks.bot_id`**; the workspace status still matches on the task description (`deriveBotStatus`), and `MarketingOffice` still takes one `isWorking` flag.
 
 ### 5.2 `REGISTRY` (`lib/agents/registry.ts`) & `ROSTER` (`lib/agents/roster.ts`)
-- Map each `REGISTRY.marketing.tools` key to its specialized bot desk in `components/marketing-office.tsx` (e.g., `ingest_product_surface` → `intel`, `draft_seo_article` → `seo`, `publish_article` → `publisher`).
+- Map each `REGISTRY.marketing.tools` key to its specialized bot desk in `components/marketing-office.tsx` (e.g., `ingest_product_surface` → `intel`, `draft_seo_article` → `seo`, `publish_article` → `publisher`). **Built** as `defaultTools` per bot and `botForTool()` in `lib/marketing/bots.ts`.
 - Compute per-bot `WorkState` in TypeScript (`lib/agents/roster.ts`) from `tasks` + `events` (`tool_chosen`) so numbers and status always come from code, never the LLM.
 
 ### 5.3 Policy Engine, Publish Gate & Budget Rules (`lib/policy/`)
@@ -172,6 +191,8 @@ Ai-CEO already has `OrgMap` (`components/org-map.tsx`), `MarketingOffice` (`comp
 ---
 
 ## 7. Phased Implementation Roadmap (MVP → Production)
+
+Status (2026-12-11): not followed as written. The standalone workspace, per-bot status, bot windows and a settings drawer shipped in the form described in §0; the capsules, inspector drawer, pan/zoom canvas and collapsible rail below are still open.
 
 1. **Phase 1 — Visual Presence & Reduced-Motion Tokens (1–2 days):**
    - Add `.hb-pulse`, `.hb-blink`, and `AgentStatusCapsule` to `app/globals.css` and `components/agent-chip.tsx`.

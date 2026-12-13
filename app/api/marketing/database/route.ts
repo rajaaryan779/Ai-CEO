@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
-import { chunkDocument, normalizeKnowledgeScope } from "@/lib/marketing/rag";
+import { normalizeKnowledgeScope } from "@/lib/marketing/rag";
+import { deleteDocument, ingestDocument } from "@/lib/knowledge/ingest";
 import { DepartmentUploadSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 
@@ -57,35 +58,28 @@ export async function POST(request: Request) {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
-  const supabase = getSupabase();
   const department = parsed.data.scope === "department" ? "marketing" : null;
-  const { data: doc, error } = await supabase
-    .from("documents")
-    .insert({
-      business_id: business.id,
-      title: parsed.data.title,
-      kind: parsed.data.kind,
-      body: parsed.data.body,
-      department,
-    })
-    .select("id, title, kind, department, created_at")
-    .single();
-  if (error || !doc) return NextResponse.json({ error: error?.message ?? "could not save document" }, { status: 500 });
-
-  const chunks = chunkDocument(parsed.data.body);
-  if (chunks.length > 0) {
-    await supabase.from("document_chunks").insert(
-      chunks.map((content, chunk_index) => ({
-        document_id: doc.id,
-        business_id: business.id,
-        department,
-        chunk_index,
-        content,
-      })),
+  try {
+    const doc = await ingestDocument(
+      {
+        businessId: business.id,
+        title: parsed.data.title,
+        kind: parsed.data.kind,
+        body: parsed.data.body,
+        scope: { department },
+        source: { type: "manual" },
+      },
+      (task) => after(task),
     );
+    return NextResponse.json({
+      document: { id: doc.id, title: doc.title, kind: parsed.data.kind, department, created_at: doc.created_at },
+      chunks_indexed: doc.chunks,
+      index_status: doc.index_status,
+      ...(doc.error ? { index_error: doc.error } : {}),
+    });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
-
-  return NextResponse.json({ document: doc, chunks_indexed: chunks.length });
 }
 
 export async function DELETE(request: Request) {
@@ -96,7 +90,10 @@ export async function DELETE(request: Request) {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
-  const { error } = await getSupabase().from("documents").delete().eq("id", id).eq("business_id", business.id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  try {
+    await deleteDocument(business.id, id);
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

@@ -1,8 +1,24 @@
 # Autonomous AI Marketing & Growth Agent — Master Architecture & Summary
 
-**Status:** Research & Architecture Specification (No application code modified)  
+**Status:** Research & Architecture Specification, partly built (see §0)  
 **Target System:** `Ai-CEO` (`f:\Ai-CEO`)  
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-11
+
+---
+
+## 0. Implementation Status (2026-12-11)
+
+What exists in code today; everything else in this document is still a plan.
+
+- **Department and bots:** `REGISTRY.marketing` (`lib/agents/registry.ts`, "Marketing Head") owns all marketing tools; six sub-bots in `lib/marketing/bots.ts` (`intel`, `seo`, `creative`, `scheduler`, `publisher`, `analytics`) each get a tool subset. `scheduler` and `analytics` have no tools yet. Per-bot settings (model, per-agent API key, tool permissions, spend cap, handoffs) live in `marketing_bot_configs` / `bot_secrets`. Full detail: [`docs/departments/marketing.md`](../departments/marketing.md) ("What is built today").
+- **Intelligence (`01`), mostly built:** the Intelligence Bot (`intel`) has 17 tools, including the six planned here (`ingest_product_surface`, `monitor_competitors`, `mine_market_reviews`, `synthesize_market_gaps`, `propose_messaging_house`, `define_kpi_tree`) plus live search, crawling, competitor analysis, keyword, pricing, sitemap, news, community and hiring signals. Tables `claims_library`, `competitors`, `competitor_snapshots`, `market_gaps`, `kpi_tree_nodes`, `intel_snapshots`. See [`docs/intelligence-bot.md`](../intelligence-bot.md).
+- **Knowledge:** not the 1536-d hybrid RRF design in `01`. `document_chunks` now holds local 384-d embeddings plus a knowledge graph (`kg_entities`, `kg_relations`, `kg_mentions`) and a CAG pack, in three scopes (company, department, agent); the Marketing `knowledge_scope` switch is enforced. Retrieval feeds chat, delegated tasks and the CEO. See [`docs/knowledge-rag.md`](../knowledge-rag.md), [`docs/knowledge-ui.md`](../knowledge-ui.md).
+- **SEO (`02`), partly built:** `draft_seo_article`, `plan_seo_refresh`, `publish_article` (WordPress, dry run until keys are set). None of the GEO/AEO lint, `llms.txt`, citation probes or GSC/CrUX sync.
+- **Content (`03`), partly built:** template drafts (`draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply`) saved as `content_items`; the Claims Library check runs inside the publish gate (`validateClaims` in `checkPolicy`). No visual engine, `media_assets` or C2PA.
+- **Campaigns (`04`), partly built:** `campaigns` with tier/segment/pillar, approval → objective + CEO plan, durable mid-point and readout (`workflows/campaign.ts`); `content_items.scheduled_for`, `utm_params`, `idempotency_key` columns exist. No publish scheduler, GA4 or frequency-cap enforcement (`channel_caps` is saved only); `lib/world/simulate.ts` still produces KPIs.
+- **Meta Ads (`05`):** not built.
+- **Social & CMS (`06`), partly built:** `publish_social_post` (LinkedIn), `send_newsletter` (Resend), `reply_in_community` (dry run only), `publish_article` (WordPress); each publish tool reads env vars and runs as a dry run until they are set. The workspace **Connectors** tab saves and tests channel credentials in `department_connections` (WordPress, Blogspot, LinkedIn, X, Instagram, Facebook, Resend, GA4, GSC, Meta Ads), but the publish tools do not read them yet.
+- **Flow:** CEO plans with a `bot_id` per marketing task; the bot reports to Marketing Head (`marketing_handoffs`) and Marketing Head to the CEO (`events.type = department_report_to_ceo`). Agent chat cannot run tools; **Delegate Task** creates and runs a task.
 
 ---
 
@@ -12,7 +28,7 @@ This document synthesizes six deep-dive specifications into a single end-to-end 
 
 Every capability and integration below preserves `Ai-CEO`'s four non-negotiable invariants:
 1. **Numbers come from code, not the model:** All KPIs, GA4 traffic, GSC rankings, Meta ROAS/CPA, and spend totals are computed deterministically in TypeScript/SQL and passed into prompts.
-2. **Draft → Policy Gate → Human Approval → Publish:** No tool both writes and publishes. Every `public: true` or spend-bearing action requires a saved `content_items` draft, passes [`checkPolicy()`](file:///f:/Ai-CEO/lib/policy/check.ts) and [`assertSignedOff()`](file:///f:/Ai-CEO/lib/policy/sign-off.ts), and waits for founder approval when required.
+2. **Draft → Policy Gate → Human Approval → Publish:** No tool both writes and publishes. Every `public: true` or spend-bearing action requires a saved `content_items` draft, passes [`checkPolicy()`](file:///f:/Ai-CEO/lib/policy/check.ts) and [`assertSignedOff()`](file:///f:/Ai-CEO/lib/policy/expert-review.ts), and waits for founder approval when required.
 3. **Claims Library grounding:** Customer-facing copy and visuals may only cite proof points registered in the Messaging House Claims Library (FTC substantiation compliance).
 4. **Hard budget isolation:** LLM token spend (`DAILY_COST_CAP_USD`), metered API credits (e.g., X API), and paid media spend (Meta Ads) are tracked and capped separately.
 
@@ -111,6 +127,8 @@ flowchart TD
 
 ### A. Database Schema Additions (`supabase/migrations/`)
 
+Status: the Intelligence row is built (with a 384-d local-embedding `document_chunks` and the knowledge-graph tables instead of 1536-d RRF), plus `content_items.scheduled_for` / `utm_params` / `idempotency_key`. Every other row is planned.
+
 | Area | New Tables | Key Extensions to Existing Tables |
 |---|---|---|
 | **Intelligence (`01`)** | `document_chunks` (HNSW + GIN `tsvector`), `claims_library`, `competitors`, `competitor_snapshots`, `market_gaps`, `kpi_tree_nodes` | `documents` versioning; `campaigns` segment/pillar linkage |
@@ -122,15 +140,19 @@ flowchart TD
 
 ### B. `REGISTRY.marketing.tools` & Workflows Summary
 
-- **Intelligence & Strategy:** `ingest_product_surface`, `monitor_competitors`, `mine_market_reviews`, `synthesize_market_gaps`, `propose_messaging_house`, `define_kpi_tree` (`workflows/intelligence.ts`).
-- **SEO / GEO / AEO:** `cluster_keywords`, `draft_seo_article`, `plan_seo_refresh`, `audit_technical_seo`, `generate_llms_txt`, `probe_ai_citations`, plus `public: true` `publish_article` & `publish_llms_txt` (`workflows/seo-sync.ts`).
-- **Content & Creative:** `draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply`, `draft_lifecycle_email`, `generate_visual_asset`, `render_carousel_pdf`.
-- **Publishing & Scheduling:** `public: true` `publish_social_post`, `send_newsletter`, `reply_in_community` (`workflows/publish.ts`, `workflows/analytics.ts`).
-- **Paid Acquisition (Meta):** `draft_meta_ad_creative`, `pause_meta_ad`, plus `public: true` / approval-gated `launch_meta_campaign`, `update_meta_budget` (`workflows/meta-ads-sync.ts`).
+Built tools are **bold**; the rest are planned.
+
+- **Intelligence & Strategy:** **`ingest_product_surface`**, **`monitor_competitors`**, **`mine_market_reviews`**, **`synthesize_market_gaps`**, **`propose_messaging_house`**, **`define_kpi_tree`** (`workflows/intelligence.ts` exists), plus the built research tools listed in [`docs/intelligence-bot.md`](../intelligence-bot.md).
+- **SEO / GEO / AEO:** `cluster_keywords`, **`draft_seo_article`**, **`plan_seo_refresh`**, `audit_technical_seo`, `generate_llms_txt`, `probe_ai_citations`, plus `public: true` **`publish_article`** & `publish_llms_txt` (`workflows/seo-sync.ts` not built). The built `expand_keywords` covers part of `cluster_keywords` (autocomplete universe, no volumes).
+- **Content & Creative:** **`draft_social_post`**, **`draft_newsletter`**, **`draft_press_release`**, **`draft_community_reply`**, `draft_lifecycle_email`, `generate_visual_asset`, `render_carousel_pdf`.
+- **Publishing & Scheduling:** `public: true` **`publish_social_post`**, **`send_newsletter`**, **`reply_in_community`** (`workflows/publish.ts`, `workflows/analytics.ts` not built).
+- **Paid Acquisition (Meta):** `draft_meta_ad_creative`, `pause_meta_ad`, plus `public: true` / approval-gated `launch_meta_campaign`, `update_meta_budget` (`workflows/meta-ads-sync.ts` not built).
 
 ---
 
 ## 5. Recommended Phased Implementation Roadmap
+
+Status: Phase 1 is done (knowledge store, Claims Library, Messaging House kind, Claim Validator in `checkPolicy()`). Phase 2 has only WordPress publishing. Phases 3-4 are not started beyond LinkedIn/Resend dry-run connectors and saved channel credentials.
 
 1. **Phase 1 — Grounding & Strategy Foundation (`01`, `03`):**  
    Add `document_chunks` (hybrid RRF), `claims_library`, Messaging House schema, and deterministic Claim Validator in `checkPolicy()`. This eliminates hallucinated stats before scaling output.

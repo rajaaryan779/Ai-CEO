@@ -1,6 +1,7 @@
 import { getSupabase } from "@/lib/supabase/server";
 import { ROSTER } from "@/lib/agents/roster";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
+import { botSkill } from "@/lib/marketing/bot-skills";
 
 export type ResolvedAgentChat = {
   agentKey: string;
@@ -43,7 +44,9 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
         `Role: ${roleSummary}`,
         `Default tools: ${def.defaultTools.join(", ")}.`,
         override ? `Custom instructions: ${override}` : "",
-        "Answer the founder concisely, grounded in facts and your marketing role. If asked to do work, confirm what you will execute.",
+        botSkill(botId) ? `Your skill file:\n${botSkill(botId)}` : "",
+        "Answer the founder concisely, grounded in facts and your marketing role. In chat you can discuss and use any live research shown below, " +
+          "but you cannot run your tools or save anything: if the founder wants work done, say which tool you would run and ask them to send it in Delegate mode. Never claim you have started or finished work you have not.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -78,4 +81,31 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
       .join("\n"),
     canDelegateToBots: isMktgHead,
   };
+}
+
+// Chat can't run tools, but models sometimes answer with a bare tool call such as
+// {"tool":"web_search","arguments":{...}}. Turn that into a plain, honest reply.
+export function normalizeChatReply(reply: string): string {
+  const body = reply.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  if (!body.startsWith("{") || !body.endsWith("}")) return reply;
+  let call: unknown;
+  try {
+    call = JSON.parse(body);
+  } catch {
+    return reply;
+  }
+  if (!call || typeof call !== "object") return reply;
+  const { tool, arguments: args, params } = call as { tool?: unknown; arguments?: unknown; params?: unknown };
+  if (typeof tool !== "string" || !tool) return reply;
+  const input = args ?? params;
+  const inputs =
+    input && typeof input === "object"
+      ? Object.entries(input as Record<string, unknown>)
+          .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
+          .join("; ")
+      : "";
+  return (
+    `I'd use **${tool}** for this${inputs ? ` (${inputs})` : ""}, but I can't run tools from chat. ` +
+    `Switch to **Delegate Task** and send the same request, and I'll run it and save the result.`
+  );
 }

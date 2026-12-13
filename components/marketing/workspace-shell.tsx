@@ -53,7 +53,6 @@ export function WorkspaceShell({ data }: { data: MarketingWorkspaceData }) {
           <TabsContent value="database" className="mt-5">
             <DatabaseRagTab
               knowledgeScope={data.settings.knowledge_scope}
-              documents={data.documents}
               mcpServers={data.mcpServers}
             />
           </TabsContent>

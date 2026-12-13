@@ -1,5 +1,14 @@
-// Free multi-engine web search adapted from resume dash by antigravity (webSearch.ts + openserp/client.ts)
-// Provider chain: OpenSERP -> SearXNG -> Serper -> Tavily -> Zero-config Public Search (DuckDuckGo IA + Wikipedia)
+// Multi-engine web search for the Intelligence Bot.
+// Provider chain: OpenSERP -> SearXNG -> Serper -> Brave API -> Tavily -> keyless HTML engines
+// (DuckDuckGo HTML -> Mojeek -> Brave, endpoints and selectors from deedy5/ddgs, MIT)
+// -> Claude Code CLI's built-in WebSearch (works on the dev's Claude login, no key)
+// -> DuckDuckGo Instant Answer + Wikipedia as the last resort.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { parseHTML } from "linkedom";
+import { claudeBinary } from "../agents/claude-cli.ts";
+
+const execFileAsync = promisify(execFile);
 
 export type WebSearchResult = {
   title: string;
@@ -12,6 +21,8 @@ export type WebSearchResponse = {
   results: WebSearchResult[];
   provider: string;
   errors: string[];
+  // Model spend when the claude_cli provider answered (it runs a real LLM call).
+  cost_usd: number;
 };
 
 const engineCooldownUntil = new Map<string, number>();
@@ -152,6 +163,181 @@ async function searchTavily(query: string, limit: number, errors: string[]): Pro
   }
 }
 
+async function searchBraveApi(query: string, limit: number, errors: string[]): Promise<WebSearchResult[]> {
+  const key = process.env.BRAVE_SEARCH_API_KEY?.trim();
+  if (!key) return [];
+  try {
+    const u = new URL("https://api.search.brave.com/res/v1/web/search");
+    u.searchParams.set("q", query);
+    u.searchParams.set("count", String(Math.min(20, limit)));
+    const data = (await fetchJsonWithTimeout(u.toString(), { headers: { Accept: "application/json", "X-Subscription-Token": key } }, 12_000)) as {
+      web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+    };
+    return (data.web?.results ?? []).map((r) => ({
+      title: String(r.title ?? ""),
+      url: String(r.url ?? ""),
+      snippet: String(r.description ?? "").replace(/<[^>]+>/g, ""),
+      engine: "brave_api",
+    }));
+  } catch (err) {
+    errors.push(`brave_api: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
+// ---------- Keyless HTML engines (ported from deedy5/ddgs, MIT) ----------
+
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+// DuckDuckGo wraps some result links as //duckduckgo.com/l/?uddg=<target>.
+export function unwrapDuckDuckGoUrl(href: string): string {
+  try {
+    const u = new URL(href, "https://duckduckgo.com");
+    if (u.hostname.endsWith("duckduckgo.com") && u.pathname.startsWith("/l/")) return u.searchParams.get("uddg") ?? "";
+    return u.toString();
+  } catch {
+    return "";
+  }
+}
+
+export function parseDuckDuckGoHtml(html: string): WebSearchResult[] {
+  const { document } = parseHTML(html);
+  const out: WebSearchResult[] = [];
+  for (const node of document.querySelectorAll(".result, .web-result")) {
+    if (/result--ad/.test(node.getAttribute("class") ?? "")) continue;
+    const a = node.querySelector("a.result__a") ?? node.querySelector("h2 a");
+    const url = unwrapDuckDuckGoUrl(a?.getAttribute("href") ?? "");
+    if (!url || url.startsWith("https://duckduckgo.com/y.js")) continue;
+    out.push({ title: clean(a?.textContent), url, snippet: clean(node.querySelector(".result__snippet")?.textContent), engine: "duckduckgo_html" });
+  }
+  return out;
+}
+
+export function parseMojeekHtml(html: string): WebSearchResult[] {
+  const { document } = parseHTML(html);
+  return [...document.querySelectorAll("ul.results-standard > li, ul[class*='results'] > li")]
+    .map((li) => {
+      const a = li.querySelector("h2 a") ?? li.querySelector("a.title");
+      return { title: clean(a?.textContent), url: a?.getAttribute("href") ?? "", snippet: clean(li.querySelector("p.s")?.textContent), engine: "mojeek" };
+    })
+    .filter((r) => /^https?:\/\//.test(r.url));
+}
+
+export function parseBraveHtml(html: string): WebSearchResult[] {
+  const { document } = parseHTML(html);
+  return [...document.querySelectorAll("div[data-type='web']")]
+    .map((div) => {
+      const a = [...div.querySelectorAll("a[href^='http']")].find((x) => !/brave\.com/.test(x.getAttribute("href") ?? ""));
+      const title = div.querySelector(".title, [class*='title']");
+      const snippet = div.querySelector(".snippet-description, [class*='snippet'] [class*='content'], [class*='description']");
+      return { title: clean(title?.textContent || a?.textContent), url: a?.getAttribute("href") ?? "", snippet: clean(snippet?.textContent), engine: "brave_html" };
+    })
+    .filter((r) => r.url && r.title);
+}
+
+async function keylessEngine(
+  name: string,
+  request: () => Promise<Response>,
+  parse: (html: string) => WebSearchResult[],
+  limit: number,
+  errors: string[],
+): Promise<WebSearchResult[]> {
+  if (Date.now() < (engineCooldownUntil.get(name) ?? 0)) return [];
+  try {
+    const res = await request();
+    const html = await res.text();
+    // 202 is DuckDuckGo's "anomaly" response; treat challenges as rate limits.
+    if (res.status !== 200 || /anomaly-modal|challenge-form|captcha/i.test(html.slice(0, 20_000))) {
+      engineCooldownUntil.set(name, Date.now() + COOLDOWN_MS);
+      errors.push(`${name}: blocked or rate limited (HTTP ${res.status})`);
+      return [];
+    }
+    return parse(html).slice(0, limit);
+  } catch (err) {
+    errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
+async function searchKeylessHtml(query: string, limit: number, errors: string[]): Promise<WebSearchResult[]> {
+  if (process.env.DISABLE_KEYLESS_SEARCH === "1") return [];
+  const headers = { "User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9", Accept: "text/html" };
+  const engines: Array<[string, () => Promise<Response>, (html: string) => WebSearchResult[]]> = [
+    [
+      "duckduckgo_html",
+      () =>
+        fetch("https://html.duckduckgo.com/html/", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded", Referer: "https://duckduckgo.com/" },
+          body: new URLSearchParams({ q: query, b: "", kl: "us-en" }).toString(),
+          signal: AbortSignal.timeout(10_000),
+        }),
+      parseDuckDuckGoHtml,
+    ],
+    [
+      "mojeek",
+      () => fetch(`https://www.mojeek.com/search?q=${encodeURIComponent(query)}`, { headers, signal: AbortSignal.timeout(10_000) }),
+      parseMojeekHtml,
+    ],
+    [
+      "brave_html",
+      () => fetch(`https://search.brave.com/search?q=${encodeURIComponent(query)}&source=web`, { headers, signal: AbortSignal.timeout(10_000) }),
+      parseBraveHtml,
+    ],
+  ];
+  for (const [name, request, parse] of engines) {
+    const rows = await keylessEngine(name, request, parse, limit, errors);
+    if (rows.length > 0) return rows;
+  }
+  return [];
+}
+
+// Parses the JSON array the CLI was asked for, tolerating code fences or prose around it.
+export function parseCliSearchJson(text: string): WebSearchResult[] {
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start < 0 || end <= start) return [];
+  try {
+    const rows = JSON.parse(text.slice(start, end + 1)) as Array<{ title?: unknown; url?: unknown; snippet?: unknown }>;
+    return rows
+      .map((r) => ({ title: String(r.title ?? ""), url: String(r.url ?? ""), snippet: String(r.snippet ?? ""), engine: "claude_cli" }))
+      .filter((r) => /^https?:\/\//.test(r.url));
+  } catch {
+    return [];
+  }
+}
+
+async function searchClaudeCli(query: string, limit: number, errors: string[], cost: { usd: number }): Promise<WebSearchResult[]> {
+  if (process.env.SEARCH_CLAUDE_CLI === "0") return [];
+  const prompt = [
+    `Use the WebSearch tool once to search the web for this query: ${JSON.stringify(query)}`,
+    `Return ONLY a JSON array (no prose, no code fences) of up to ${limit} organic results exactly as the search returned them,`,
+    `each {"title": string, "url": string, "snippet": string}. Never invent or alter URLs; omit a result rather than guess.`,
+  ].join("\n");
+  try {
+    const { stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json", "--allowedTools", "WebSearch"], {
+      maxBuffer: 5 * 1024 * 1024,
+      timeout: 120_000,
+    });
+    const cli = JSON.parse(stdout) as { result?: string; is_error?: boolean; total_cost_usd?: number };
+    cost.usd += Number(cli.total_cost_usd ?? 0);
+    if (cli.is_error) throw new Error(String(cli.result).slice(0, 160));
+    return parseCliSearchJson(String(cli.result ?? "")).slice(0, limit);
+  } catch (err) {
+    // A failed run still prints its JSON verdict on stdout (e.g. an expired login).
+    const out = (err as { stdout?: string }).stdout ?? "";
+    let reason = err instanceof Error ? err.message.split("\n")[0].slice(0, 160) : String(err);
+    try {
+      reason = String((JSON.parse(out) as { result?: unknown }).result ?? reason).slice(0, 160);
+    } catch {
+      // keep the process error
+    }
+    errors.push(`claude_cli: ${reason}`);
+    return [];
+  }
+}
+
 async function searchPublicFallback(query: string, limit: number, errors: string[]): Promise<WebSearchResult[]> {
   const out: WebSearchResult[] = [];
   // 1. DuckDuckGo Instant Answer API (free, no key)
@@ -211,15 +397,22 @@ async function searchPublicFallback(query: string, limit: number, errors: string
   return out.slice(0, limit);
 }
 
-export async function webSearch(opts: { query: string; maxResults?: number }): Promise<WebSearchResponse> {
+// allowLlmSearch: let the Claude CLI's WebSearch answer when no keyed or keyless
+// engine did. It is a real paid model call (cost_usd), and slow, so only
+// callers that log the cost turn it on; interactive chat leaves it off.
+export async function webSearch(opts: { query: string; maxResults?: number; allowLlmSearch?: boolean }): Promise<WebSearchResponse> {
   const limit = Math.min(20, Math.max(1, opts.maxResults ?? 8));
   const errors: string[] = [];
+  const cost = { usd: 0 };
 
   const providers: Array<{ name: string; fn: () => Promise<WebSearchResult[]> }> = [
     { name: "openserp", fn: () => searchOpenSerp(opts.query, limit, errors) },
     { name: "searxng", fn: () => searchSearXng(opts.query, limit, errors) },
     { name: "serper", fn: () => searchSerper(opts.query, limit, errors) },
+    { name: "brave_api", fn: () => searchBraveApi(opts.query, limit, errors) },
     { name: "tavily", fn: () => searchTavily(opts.query, limit, errors) },
+    { name: "keyless_html", fn: () => searchKeylessHtml(opts.query, limit, errors) },
+    { name: "claude_cli", fn: () => (opts.allowLlmSearch ? searchClaudeCli(opts.query, limit, errors, cost) : Promise.resolve([])) },
     { name: "public_fallback", fn: () => searchPublicFallback(opts.query, limit, errors) },
   ];
 
@@ -230,9 +423,10 @@ export async function webSearch(opts: { query: string; maxResults?: number }): P
         results: dedupeSearchResults(rows).slice(0, limit),
         provider: p.name,
         errors,
+        cost_usd: cost.usd,
       };
     }
   }
 
-  return { results: [], provider: "none", errors };
+  return { results: [], provider: "none", errors, cost_usd: cost.usd };
 }

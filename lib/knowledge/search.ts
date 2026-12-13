@@ -13,24 +13,6 @@ export async function searchKnowledge(businessId: string, query: string, limit =
   return (data ?? []) as KnowledgeHit[];
 }
 
-// The latest messaging house and up to 2 brand guides, whatever the task says:
-// search alone can rank them below a policy that shares more words with the task.
-export async function voiceDocs(businessId: string): Promise<KnowledgeHit[]> {
-  const { data } = await getSupabase()
-    .from("documents")
-    .select("id, title, kind, body")
-    .eq("business_id", businessId)
-    .in("kind", ["messaging", "brand"])
-    .order("updated_at", { ascending: false })
-    .limit(10);
-  const rows = data ?? [];
-  const picked = [...rows.filter((d) => d.kind === "messaging").slice(0, 1), ...rows.filter((d) => d.kind === "brand").slice(0, 2)];
-  return picked.map((d) => {
-    const max = d.kind === "messaging" ? 1500 : 800;
-    return { id: d.id, title: d.title, kind: d.kind, snippet: d.body.length > max ? `${d.body.slice(0, max - 1)}…` : d.body, rank: 1 };
-  });
-}
-
 export async function searchHybridKnowledge(
   businessId: string,
   query: string,
@@ -81,9 +63,4 @@ export async function intelligenceBrief(businessId: string): Promise<string> {
     lines.push("Approved claims library:\n" + claims.map((c) => `- ${c.claim_text} (source: ${c.source_ref})`).join("\n"));
   }
   return lines.join("\n");
-}
-
-export function knowledgeText(hits: KnowledgeHit[]) {
-  if (!hits.length) return "No matching company documents.";
-  return hits.map((h) => `- "${h.title}" (${h.kind}): ${h.snippet.replace(/[«»]/g, "")}`).join("\n");
 }

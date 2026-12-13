@@ -533,3 +533,19 @@ body:has([data-standalone]) {
 .bot-screen-active {
   animation: desk-pulse 1.6s ease-in-out infinite;
 }
+@keyframes bot-bob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.5px); }
+}
+@keyframes bubble-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bot-working-bob {
+    animation: bot-bob 0.75s ease-in-out infinite;
+  }
+  .bot-bubble-float {
+    animation: bubble-float 2.2s ease-in-out infinite;
+  }
+}

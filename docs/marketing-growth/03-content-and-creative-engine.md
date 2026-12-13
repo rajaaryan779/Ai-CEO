@@ -7,6 +7,27 @@
 
 ---
 
+## Implementation Status (as of 2026-12-11)
+
+This spec is still mostly a plan. The Content & Creative Bot (`creative` in `lib/marketing/bots.ts`) has four default tools.
+
+**Built**
+- **Draft tools (`lib/tools/marketing.ts`):** `draft_social_post` `{platform, topic}`, `draft_newsletter` `{topic, audience}`, `draft_press_release` `{headline}`, `draft_community_reply` `{thread, question}`.
+  - Each saves a `content_items` draft (`kind` social / newsletter / press / community_reply).
+  - Today they fill **fixed text templates**: they make no model call and do no grounding. Only `draft_seo_article` (the SEO bot) writes with a model from company data and the brand/messaging documents.
+- **Claims gate:** `lib/marketing/claims.ts` (`extractQuantitativeAssertions`, `validateClaims`; tests in `claims.check.mjs`) is called from `checkPolicy`. When the business has `claims_library` rows, a public tool is denied if the draft has ungrounded or expired numeric claims. Claims are matched against `claims_library` rows, not against `claim_ids` on the draft.
+- **Sign-off:** expert sign-off for regulated businesses (`assertSignedOff`, `content_items.reviewed_by`) is enforced before any publish.
+- **Media on posts:** `content_items` has `post_format` (`text`, `image`, `video`, `reel`, `carousel`, `pdf_carousel`, `article`, `short`), `media_urls[]` and `video_url` (`20261210000000_agent_secrets_and_run_policy.sql`). These are set by hand through the planner (`app/api/marketing/schedule/route.ts`, `components/marketing/planner-scheduler.tsx`) and listed as "Media" by `app/api/assets/route.ts`. No tool generates or uploads media.
+- **Research files:** the Intelligence Bot writes md/html/doc/json files (`lib/intelligence/deliverables.ts`), which are listed as Documents.
+
+**Not built yet**
+- **Tools:** `draft_lifecycle_email`, `generate_visual_asset`, `render_carousel_pdf`.
+- **Data and libraries:** the `media_assets` table, the `content_items.media_asset_ids` / `claim_ids` / `pillar` / `segment` / `ai_generated` columns, and `profile.brand_tokens`. Satori, resvg, pdf-lib, Sharp and `lib/creative/providers/` are not dependencies.
+- **Provenance and gate checks:** C2PA signing and the media / aspect-ratio checks in the gate.
+- **Connectors:** LinkedIn image/document upload, the Instagram and X connectors (`lib/connectors/instagram.ts` / `x.ts` do not exist), and WordPress `featured_media`.
+
+---
+
 ## 1. Executive Overview & Real-World Benchmarks
 
 Ai-CEO's current Marketing department (`lib/tools/marketing.ts`) supports LLM-generated SEO articles (`draft_seo_article`, `plan_seo_refresh`) and template-stubbed text drafts (`draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply`), all routed through `content_items` and `lib/policy/check.ts` before publishing. However, modern B2B and SaaS distribution is **multimodal and claim-sensitive**: text-only social posts underperform visual carousels by 1.45x–2.14x, ungrounded LLM copy risks FTC enforcement, and generative AI media without provenance violates EU AI Act Article 50.
@@ -96,6 +117,8 @@ flowchart TD
 ### 3.1 Grounding in the Messaging House & Claims Library (Zero-Hallucination Architecture)
 
 Currently, `draft_seo_article` (`lib/tools/marketing.ts` lines 166–174) instructs the model via system prompt not to invent statistics, while `draft_social_post`, `draft_newsletter`, `draft_press_release`, and `draft_community_reply` use static string templates. To upgrade all content tools to LLM-assisted generation without hallucinated claims:
+
+> **As built:** claims live in the `claims_library` table (`claim_text, metric_value, source_ref, status, expires_at`). The Intelligence Bot's `propose_messaging_house` writes them, and they can be edited via `app/api/marketing/claims/route.ts`. `validateClaims` runs only inside `checkPolicy` for public tools, not after drafting.
 
 1. **Structured Claims Library inside `documents` (`kind = 'messaging'`)**:
    - Store a machine-readable JSON/YAML frontmatter or structured section inside the founder-approved `messaging` document:
@@ -250,6 +273,8 @@ ALTER TABLE public.content_items
 - `ai_disclosure?: boolean` (already planned in `docs/departments/marketing.md` §11)
 
 ### 5.2 `REGISTRY` Tools (`lib/agents/registry.ts` & `lib/tools/marketing.ts`)
+
+> Planned. Of the rows below, only `publish_social_post` and `publish_article` exist today, both with `{content_id}` and without media. `publish_social_post` posts text to LinkedIn only.
 
 Add the following tools to `REGISTRY.marketing.tools` (keeping `draft` vs `publish` strictly separated):
 

@@ -31,13 +31,14 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     id: "intel",
     name: "Intelligence Bot",
     title: "Market & Product Analyst",
-    roleSummary: "Tracks product surface, competitor diffs, buyer reviews, ODI market gaps & Claims Library.",
+    roleSummary: "Competitor analysis (SERP discovery, crawl, feature matrix, gaps), competitor diffs, pricing, sitemap & hiring signals, keyword universe, content gaps, news & community mentions, buyer reviews, ODI market gaps & Claims Library.",
     color: "#e11d48",
     animation: "researching",
     deskZone: "Intelligence Desk",
     defaultModelTier: "sonnet",
     defaultDailyBudgetUsd: 1.5,
     defaultTools: [
+      "analyze_competitors",
       "web_search",
       "crawl_website",
       "deep_research",
@@ -47,6 +48,13 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
       "synthesize_market_gaps",
       "propose_messaging_house",
       "define_kpi_tree",
+      "expand_keywords",
+      "track_competitor_pricing",
+      "detect_site_changes",
+      "content_gap_analysis",
+      "monitor_news_and_mentions",
+      "listen_community",
+      "hiring_signals",
     ],
     defaultHandoffTargets: ["seo", "creative"],
     inputs: "Company profile, competitor URLs, buyer reviews",
@@ -134,8 +142,9 @@ for (const bot of MARKETING_BOTS) {
   for (const t of bot.defaultTools) TOOL_TO_BOT.set(t, bot.id);
 }
 
-export function botForTool(toolName: string): string {
-  return TOOL_TO_BOT.get(toolName) ?? "intel";
+// The bot that owns a built-in tool, or null for tools no bot owns (MCP tools).
+export function botForTool(toolName: string): string | null {
+  return TOOL_TO_BOT.get(toolName) ?? null;
 }
 
 export function deriveBotStatus(

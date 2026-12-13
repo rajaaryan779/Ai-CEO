@@ -16,6 +16,7 @@ import { AgentIcon, AgentStatus } from "@/components/agent-chip";
 import { AgentChatPanel } from "@/components/agent-chat-panel";
 import { AgentCredentialsCard } from "@/components/agent-credentials-card";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
+import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { MarketingOffice } from "@/components/marketing-office";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
@@ -257,6 +258,15 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             agentName={id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name}
           />
         </div>
+
+        {id !== "ceo" && (
+          <KnowledgeBase
+            scope="agent"
+            agentKey={id}
+            title={`${agent.name} knowledge base`}
+            description="Private to this agent, on top of the company database and its department's database."
+          />
+        )}
 
         <AgentAssetsPanel
           mode="both"

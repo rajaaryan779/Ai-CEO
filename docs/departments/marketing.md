@@ -1,13 +1,37 @@
 # Department Spec: Marketing (v0.1)
 
-**Status:** Draft for founder review. **Owner (human):** Head of Product & Growth (Team page; supervises `marketing`) **Last updated:** 24 Nov 2026
+**Status:** Spec, partly built (see "What is built today" below). **Owner (human):** Head of Product & Growth (Team page; supervises `marketing`) **Last updated:** 11 Dec 2026
 **One-line purpose:** Decide who we talk to and what we say, then say it well and consistently across brand, content, email, community and press, through campaigns that are approved before they start and measured when they end.
+
+---
+
+## What is built today (11 Dec 2026)
+
+The sections below are the spec. This is what the code does now; anything not listed here is still planned.
+
+- **One department, six sub-bots.** `REGISTRY.marketing` (`lib/agents/registry.ts`) is the "Marketing Head" and owns every marketing tool. `lib/marketing/bots.ts` splits the work across six sub-bots, each scoped to a subset of tools (`defaultTools`), editable per business in `marketing_bot_configs`:
+
+  | Bot id | Name | Default tools |
+  |---|---|---|
+  | `intel` | Intelligence Bot | 17 research tools (competitors, crawl, search, keywords, pricing, sitemaps, news, community, hiring, gaps, messaging house, KPI tree). See [`docs/intelligence-bot.md`](../intelligence-bot.md). |
+  | `seo` | SEO / GEO / AEO Bot | `draft_seo_article`, `plan_seo_refresh` |
+  | `creative` | Content & Creative Bot | `draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply` |
+  | `scheduler` | Planner & Scheduler Bot | none yet |
+  | `publisher` | Social & CMS Publisher | `publish_article`, `publish_social_post`, `send_newsletter`, `reply_in_community` |
+  | `analytics` | Meta Ads & Analytics Bot | none yet |
+
+- **Task flow.** The CEO (`lib/agents/ceo.ts`) plans tasks and, for marketing, picks a `bot_id` (only bots with tools). `runDeptTask` (`lib/agents/department.ts`) narrows the tool list to that bot (`botScopeFor` / `scopeDeptToBot`; paused bot = task stays queued), adds its skill file (`lib/marketing/skills/<bot>.md`, today only `intel.md`), uses the bot's own model and key (`resolveAgentModelConfig`, `lib/agents/llm-adapter.ts`), then runs the policy check and the tool. Per-bot "needs approval" and "blocked" tool lists come from Bot Settings.
+- **Reports and handoffs.** After a marketing tool finishes, the bot reports to Marketing Head (a `marketing_handoffs` row to `marketing_head`), Marketing Head reports to the CEO (`events` type `department_report_to_ceo`, read into the CEO's next plan), and if `marketing_department_settings.auto_handoff` is on, a handoff to the bot's first handoff target is logged. Handoffs are a trace (shown in **Collab & Feedback**); they do not create tasks.
+- **Chat vs Delegate Task.** Every agent page has a chat panel (`components/agent-chat-panel.tsx`, `POST /api/agents/[agentKey]/chat`). **Chat** cannot run tools or save anything (`lib/agents/chat.ts`; a tool-call reply is rewritten into "switch to Delegate Task"). **Delegate Task** creates a prioritized task (Marketing Head can target a bot) and runs it through `runDeptTask`; delegating to the CEO creates an objective and a plan.
+- **Knowledge (three scopes).** Company (home **Database** tab and `/knowledge`), department (Marketing workspace **Database & RAG** tab) and agent (each agent's **Documents** tab). Which of company/department a marketing agent reads is the scope switch `marketing_department_settings.knowledge_scope` (`department_only`, `global_and_department`, `global_only`), enforced in `lib/knowledge/retrieve.ts`; the agent's own scope is always read. Retrieval (local vectors + knowledge graph) and the CAG pack (messaging, brand, policy, pricing documents) go into chat, delegated tasks and the CEO's plan. Detail: [`docs/knowledge-rag.md`](../knowledge-rag.md), [`docs/knowledge-ui.md`](../knowledge-ui.md).
+- **Workspace UI.** `/departments/marketing` (`components/marketing/workspace-shell.tsx`) has tabs Employee Room, Employees & Hierarchy, Planner & Scheduler, Database & RAG, Connectors, Department Settings, Collab & Feedback. Each bot opens in its own window at `/departments/marketing/agents/[botId]` (tabs Workspace & Chat, Documents, Media; settings for model, per-agent API key, run policy, spend cap, tool permissions, handoffs). `/agents/marketing` shows Marketing Head with chat, credentials, knowledge base and the `MarketingOffice` panel.
+- **Not built yet:** `draft_campaign_brief`, `update_messaging_house`, `draft_content_piece`, `draft_lifecycle_email`, `draft_sales_asset`; per-channel daily post caps (`channel_caps` is saved but not enforced); campaign budget checks on tool spend; author/AI-use checks in the gate; a Growth department (there is no `growth.md` or `growth` registry entry; SEO lives in Marketing).
 
 ---
 
 ## 1. Purpose and definition of success
 
-Marketing is the **strategy and voice layer**. It owns segments, positioning, the messaging house, brand, content (Hero and Hub), lifecycle email, community, comms/PR and the campaign system. It does not own acquisition channels, landing pages or experiments (Growth, see `growth.md`) or 1:1 outreach (Sales, see `sales.md`).
+Marketing is the **strategy and voice layer**. It owns segments, positioning, the messaging house, brand, content (Hero and Hub), lifecycle email, community, comms/PR and the campaign system. It does not own acquisition channels, landing pages or experiments (Growth, a planned department with no spec file or registry entry yet; until then SEO work sits in Marketing) or 1:1 outreach (Sales, see `sales.md`).
 
 **North-star outcome:** campaigns hit their target. Measured as **share of completed campaigns that reach at least 70% of their target value** (rolling 90 days), plus the north-star KPI from the company profile (`north_star_metric`) as the shared output.
 
@@ -41,7 +65,7 @@ Marketing is the **strategy and voice layer**. It owns segments, positioning, th
 | Founder | Human | Approves campaigns, messaging house changes, Tier 1-2 launches | - | - |
 | Expert reviewer | Human (regulated businesses only) | Signs off sensitive public content | Review turnaround | - |
 
-**Build order:** messaging house and campaign system first (they steer every other department), then the publish gate, then content + social publishing, then lifecycle email, then community and comms. All sub-roles stay inside the one `marketing` registry entry as tools and prompt sections; split into separate agents only if one prompt can no longer hold them.
+**Build order:** messaging house and campaign system first (they steer every other department), then the publish gate, then content + social publishing, then lifecycle email, then community and comms. All sub-roles stay inside the one `marketing` registry entry. **Built:** the tools are now split across six sub-bots (`lib/marketing/bots.ts`, see the top of this doc) that share that registry entry; they do not map one-to-one to the sub-roles above.
 
 ## 4. Strategy layer (what is decided before execution)
 
@@ -86,11 +110,11 @@ Off track: pitch to founder (§7)
 | Monthly | Claims library and competitor notes refreshed (Research hands over briefs) | Messaging house update → founder approval |
 | Quarterly | Positioning review; launch calendar for next quarter | Founder meeting; objectives |
 
-**Campaign system (in progress: `campaigns` table, `objectives.campaign_id`).**
+**Campaign system (built: `campaigns` table, `objectives.campaign_id`, `lib/campaigns/flow.ts`, `workflows/campaign.ts`, `/campaigns` page, `POST /api/campaigns`, `POST /api/campaigns/[id]` with `{action: "approve" | "cancel"}`).**
 
-Brief fields (existing columns): `name`, `goal`, `audience`, `message`, `channels`, `offer`, `budget_usd`, `target_metric`, `target_value`, `end_date`, `baseline_value`. Proposed additions: `tier` (1-3), `segment` and `pillar` (names from the messaging house), `no_result_value` (the mid-point floor), `owner_department`.
+Brief fields (existing columns): `name`, `goal`, `audience`, `message`, `channels`, `offer`, `budget_usd`, `target_metric`, `target_value`, `end_date`, `baseline_value`, `tier` (1-3), `segment` and `pillar` (names from the messaging house), `no_result_value` (the mid-point floor). Still proposed: `owner_department`.
 
-1. **Draft:** the founder fills the form, or the agent calls `draft_campaign_brief` (status `draft`).
+1. **Draft:** the founder fills the form on `/campaigns` (the agent tool `draft_campaign_brief` is not built).
 2. **Founder approves:** status `approved`, `approved_at` set, `baseline_value` captured in code from the latest KPI snapshot.
 3. **Becomes a goal:** code creates an `objectives` row (`kind = 'goal'`, `campaign_id`, `target_metric`, `target_value`, `deadline = end_date`) and calls `planForObjective`. The CEO's prompt gets the brief, so tasks carry its message and channels.
 4. **Mid-point check:** a workflow sleeps to the halfway date and compares the KPI to `no_result_value`; below it → pitch.
@@ -102,11 +126,14 @@ Tool names must be unique across the registry (`lib/policy/scopes.ts` maps each 
 
 | Tool | What it does | Params | Today | Real integration target | Public? | Default rule |
 |---|---|---|---|---|---|---|
-| `draft_social_post` | Drafts a post into the content queue | `{platform, topic, campaign_id?, pillar}` | mock | Model + `content_items` row | No (draft) | allow |
-| `draft_newsletter` | Drafts a newsletter edition | `{topic, audience}` | mock | Model + `content_items` | No | allow |
-| `draft_press_release` | Drafts a release for a human to send | `{headline}` | mock | Model + `content_items` | No | allow |
-| `draft_campaign_brief` | Creates a `campaigns` row in `draft` | brief fields (§5) | missing (moves from Growth's mock `draft_campaign`) | Supabase | No | allow (founder approval is the campaign approval) |
-| `update_messaging_house` | Proposes a new version of the `messaging` document | `{section, change, evidence}` | missing | Supabase `documents` | No | needs approval |
+| `draft_social_post` | Drafts a post into the content queue | `{platform, topic}` today; target adds `campaign_id?, pillar` | template text (no model call) saved as a `content_items` draft | Model + `content_items` row | No (draft) | allow |
+| `draft_newsletter` | Drafts a newsletter edition | `{topic, audience}` | template → `content_items` draft | Model + `content_items` | No | allow |
+| `draft_press_release` | Drafts a release for a human to send | `{headline}` | template → `content_items` draft | Model + `content_items` | No | allow |
+| `draft_seo_article` | SEO/GEO article for a buying search, from the company profile and brand/messaging docs | `{keyword, product_url?, product_name?, angle?}` | built (model, `content_items` kind `article`) | - | No (draft) | allow |
+| `plan_seo_refresh` | Refresh plan for an existing page | `{url, keyword?}` | built (model) | - | No | allow |
+| `publish_article` | Posts an approved article | `{content_id}` | WordPress REST (`lib/connectors/wordpress.ts`), dry run until keys are set; lands as a WP draft unless `WORDPRESS_POST_STATUS=publish` | - | **Yes** | needs approval (public scope) |
+| `draft_campaign_brief` | Creates a `campaigns` row in `draft` | brief fields (§5) | missing (campaigns are created on `/campaigns`) | Supabase | No | allow (founder approval is the campaign approval) |
+| `update_messaging_house` | Proposes a new version of the `messaging` document | `{section, change, evidence}` | missing; the Intelligence Bot's `propose_messaging_house` drafts a whole messaging house plus claims instead | Supabase `documents` | No | needs approval |
 | `draft_content_piece` | Hero/Hub article, script or one-pager | `{format, pillar, segment, campaign_id?}` | missing | Model + `content_items` | No | allow |
 | `draft_lifecycle_email` | One step of a journey | `{journey, step, goal}` | missing | Model + `content_items` | No | allow |
 | `draft_sales_asset` | Battlecard, one-pager, objection answers for Sales | `{asset, segment}` | missing | `documents` (kind `playbook`) | No | allow |
@@ -117,9 +144,11 @@ Tool names must be unique across the registry (`lib/policy/scopes.ts` maps each 
 
 Everything public is **draft first, approve, then publish**. No tool both writes and publishes.
 
+The Intelligence Bot's 17 research tools (`analyze_competitors`, `web_search`, `crawl_website`, `deep_research`, `ingest_product_surface`, `monitor_competitors`, `mine_market_reviews`, `synthesize_market_gaps`, `propose_messaging_house`, `define_kpi_tree`, `expand_keywords`, `track_competitor_pricing`, `detect_site_changes`, `content_gap_analysis`, `monitor_news_and_mentions`, `listen_community`, `hiring_signals`) are also `marketing` tools; none is public. See [`docs/intelligence-bot.md`](../intelligence-bot.md). Connected MCP servers assigned to Marketing add their tools per run (`deptWithMcp`).
+
 ## 7. Hard limits and governance (enforced in code)
 
-**Publish review gate (planned).** One code path, `lib/policy/publish-gate.ts`, used by every public tool in Marketing, Growth, Sales and Support:
+**Publish review gate (built in `checkPolicy`, `lib/policy/check.ts`; there is no separate `publish-gate.ts`).** Built today: items 1, 2, 3, 5 (`assertSignedOff`, `lib/policy/expert-review.ts`, checked in the publish tools), 6 (home approvals card), 7, plus a Claims Library check (any public text whose numbers are not in `claims_library`, or cite an expired claim, is denied once the business has registered claims). Item 4 covers only the newsletter today (it refuses to send without `postal_address` and builds unsubscribe links); author and AI-use checks are not built. Public MCP tools are gated too when the founder marks the server "can publish". The design:
 1. Registry: each tool entry gets `public: true` when it puts words in front of people outside the company.
 2. Rules: a new scope `public` ("Public content") in `matchesScope` that matches any tool marked public. Seeded rule: *public content needs approval* (`scope: public`, `require_approval`).
 3. Banned phrases: a rule with `limits.banned_phrases: string[]` (seeded from the messaging house never-say list and red lines). The gate loads the draft text from `content_items` and **denies** if any phrase appears (case-insensitive, word boundaries). This runs before approval, so the founder never sees a draft that breaks a red line.
@@ -129,8 +158,9 @@ Everything public is **draft first, approve, then publish**. No tool both writes
 7. Every gate result (pass, fail with reasons, approve, reject) is an `events` row (`publish_gate`).
 
 **Other limits:**
-- Campaign spend: `budget_usd` per campaign; any tool `amount_usd` above the remaining campaign budget is denied.
-- Posts per channel per day: default 2 (judgement), enforced in `publish_social_post`.
+- Model spend (built): `spendBlockedReason` (`lib/policy/budget.ts`) checks `budget_policies` from company to department to agent/bot (daily, monthly or lifetime, 80% warning, hard stop, `budget_incidents`) before a task or chat runs.
+- Campaign spend (planned): `budget_usd` per campaign; any tool `amount_usd` above the remaining campaign budget is denied. Today the budget is only stated in the CEO's planning prompt.
+- Posts per channel per day (planned): default 2 (judgement), enforced in `publish_social_post`. Today the caps are saved in `marketing_department_settings.channel_caps` (Department Settings) but nothing enforces them.
 - Newsletter: only to people with consent; suppression list shared with Sales (`email_suppressions`); auto-pause on any spam-complaint rate at or above 0.1% over 7 days.
 - No 1:1 email from Marketing. Press and partner pitches are drafted here and sent by a human in v1.
 - Never: fake reviews or testimonials, undisclosed paid endorsements, competitor disparagement, promised dates or features not in the profile, deleting published content (deletion is always blocked).
@@ -163,15 +193,18 @@ Health: gate failure rate; spam complaint rate; unsubscribe rate
 | When | What | Where |
 |---|---|---|
 | Daily | Drafts waiting for approval (full text), anything the gate blocked and why, campaign KPIs vs target | Overview (approvals, task board); Chief of Staff daily brief gets these facts |
-| Weekly | Marketing weekly review: same sections every week (campaigns, content shipped vs calendar, metric tree, gate failures, recommendations) | `reports` (new `agent = 'marketing'`), Overview |
-| Per campaign | Brief, status, KPI vs target, readout and learnings | New **Campaigns** page |
-| Monthly | Messaging house changes proposed; claims added/retired | Knowledge page (document history) |
+| Weekly | Marketing weekly review: same sections every week (campaigns, content shipped vs calendar, metric tree, gate failures, recommendations) | `reports` (`agent = 'marketing'`, built: `POST /api/marketing/review`, "Run weekly review" on `/agents/marketing`) |
+| Per campaign | Brief, status, KPI vs target, readout and learnings | **Campaigns** page (`/campaigns`, built) |
+| Monthly | Messaging house changes proposed; claims added/retired | Knowledge page (`/knowledge`) |
 | Always | Why the CEO planned a campaign that way | Decision log |
+| Always | Bot status, queue, handoff trace, department reports to the CEO, documents and media per agent | `/departments/marketing` workspace and each bot's window (built) |
 
 ## 10. Handoffs with other departments
 
 | From → To | What | Trigger |
 |---|---|---|
+| Marketing bot → Marketing Head → CEO (built) | Tool result summary (`marketing_handoffs`, `events` type `department_report_to_ceo`) | Every finished marketing tool |
+| Marketing bot → next bot (built, trace only) | Handoff row to the bot's first handoff target | Tool finished and `auto_handoff` on |
 | Marketing → Growth | Messaging house, campaign brief, Help topics by pillar | Campaign approved; messaging update |
 | Growth → Marketing | Search queries and landing-page results that show which messages convert | Weekly review |
 | Marketing → Sales | Battlecards, one-pagers, approved email templates' message blocks | Tier 1-2 launch; messaging update |
@@ -184,28 +217,31 @@ Health: gate failure rate; spam complaint rate; unsubscribe rate
 
 **Reads:** profile fields `product`, `customers`, `value_proposition`, `pricing`, `brand_voice`, `competitors`, `red_lines`, `north_star_metric`; documents of kind `messaging`, `brand`, `faq`, `playbook`; KPI snapshots; lessons.
 
-**New or changed (Supabase):**
-- `documents.kind` already allows `messaging` in the migration; **`lib/knowledge/kinds.ts` must add it**, and `brandGuides()` should also return the latest `messaging` document.
-- `documents`: add `version int`, `approved_at timestamptz` (messaging house versions).
-- `campaigns`: add `tier smallint`, `segment text`, `pillar text`, `no_result_value numeric`, `owner_department text`.
-- `content_items` (shared with Growth/Sales): `id, business_id, task_id, campaign_id, department, kind (social|newsletter|article|landing_page|email|press|community_reply), channel, title, body, status (draft|blocked|in_review|approved|published|rejected), gate jsonb, reviewed_by uuid, published_url, published_at, created_at`.
-- `email_suppressions` (shared with Sales): `business_id, email, reason (unsubscribe|complaint|bounce|manual), created_at`; unique on (business_id, lower(email)).
-- `team_members.expert_reviewer boolean default false`.
-- Profile: `regulated boolean`, `postal_address text`, `ai_disclosure boolean`.
-- `reports.agent` check: allow `marketing`, `growth`, `sales`.
-- `lessons.source`: allow `campaign`.
+**Built (Supabase migrations `20261124*` to `20261214*`):**
+- `messaging` document kind (`lib/knowledge/kinds.ts`, with `MESSAGING_TEMPLATE`); the CAG knowledge pack (`lib/knowledge/cag.ts`) puts messaging, brand, policy and pricing documents into every agent prompt.
+- `documents.version`, `documents.approved_at`; knowledge columns `department`, `agent_key`, `scope_key`, index status; `document_chunks`, `kg_entities`, `kg_relations`, `kg_mentions`.
+- `campaigns.tier`, `segment`, `pillar`, `no_result_value`; `lessons.source` allows `campaign`.
+- `content_items` (kinds `social|newsletter|article|landing_page|email|press|community_reply`, statuses `draft|blocked|in_review|approved|published|rejected`), later plus `scheduled_for`, `utm_params`, `idempotency_key`, `post_format`, `media_urls`, `video_url`.
+- `email_subscribers`, `email_suppressions` (unique on business + lower(email)); `team_members.expert_reviewer`; profile `regulated`, `postal_address`.
+- `reports.agent` allows `marketing`.
+- Intelligence: `claims_library`, `competitors`, `competitor_snapshots`, `market_gaps`, `kpi_tree_nodes`, `intel_snapshots`.
+- Workspace: `marketing_bot_configs`, `marketing_department_settings`, `marketing_handoffs`, `department_connections`, `bot_secrets`, `budget_policies`, `budget_incidents`, `agent_messages`, `agent_chat_sessions`; `tasks.bot_id`, `tasks.priority`, `tasks.delegated_by`.
+
+**Still proposed:** `campaigns.owner_department`; profile `ai_disclosure`; `reports.agent` values `growth` and `sales`.
 
 ## 12. Build plan
 
-| Phase | What ships | Depends on | How we test it |
-|---|---|---|---|
-| 0 (exists) | Three mock draft tools; brand guide in prompt; `campaigns` table and `messaging` kind (uncommitted) | - | - |
-| 1 | Messaging house: kind in `kinds.ts`, template, injected into customer-facing prompts | - | Check: a customer-facing prompt contains the messaging doc |
-| 2 | Campaign flow: form, approve → objective + plan, mid-point and readout workflows, lessons | Phase 1 | Seed a campaign with a 1-minute `end_date`; readout facts match a hand calculation |
-| 3 | `content_items` + publish gate + `public` scope + banned phrases + full-text approval card | - | `rules.check.mjs` cases: banned phrase denies; public tool held; non-public allowed |
-| 4 | `publish_social_post` (LinkedIn first) and `send_newsletter` with shared suppression list | Phase 3 | Sandbox account; unsubscribe webhook adds a suppression row within one request |
-| 5 | Weekly review report + Campaigns page | Phases 2-4 | Report facts equal SQL counts |
-| 6 | Community replies, expert-reviewer routing | Phase 3 | Regulated test business: publish without `reviewed_by` is denied |
+| Phase | What ships | Depends on | How we test it | Status (11 Dec 2026) |
+|---|---|---|---|---|
+| 0 | Three mock draft tools; brand guide in prompt; `campaigns` table and `messaging` kind | - | - | Done |
+| 1 | Messaging house: kind in `kinds.ts`, template, injected into customer-facing prompts | - | Check: a customer-facing prompt contains the messaging doc | Done (via the CAG pack) |
+| 2 | Campaign flow: form, approve → objective + plan, mid-point and readout workflows, lessons | Phase 1 | Seed a campaign with a 1-minute `end_date`; readout facts match a hand calculation | Done |
+| 3 | `content_items` + publish gate + `public` scope + banned phrases + full-text approval card | - | `rules.check.mjs` cases: banned phrase denies; public tool held; non-public allowed | Done |
+| 4 | `publish_social_post` (LinkedIn first) and `send_newsletter` with shared suppression list | Phase 3 | Sandbox account; unsubscribe webhook adds a suppression row within one request | Done, dry run until keys are set (`/api/unsubscribe`) |
+| 5 | Weekly review report + Campaigns page | Phases 2-4 | Report facts equal SQL counts | Done |
+| 6 | Community replies, expert-reviewer routing | Phase 3 | Regulated test business: publish without `reviewed_by` is denied | Expert review done; community replies dry run only |
+| Added | Intelligence Bot research tools; SEO article + WordPress publish; six sub-bots with per-bot model, key, tools and budget; three-scope knowledge base; agent chat + Delegate Task | - | `lib/intelligence/*.check.mjs`, `lib/marketing/*.check.mjs`, `lib/knowledge/knowledge.check.mjs` | Done |
+| Next | Campaign brief / messaging / lifecycle / sales-asset tools; channel caps and campaign budget enforcement; Scheduler and Analytics bot tools | - | - | Planned |
 
 ## 13. Decisions and open questions
 

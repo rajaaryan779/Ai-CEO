@@ -7,6 +7,19 @@
 
 ---
 
+## Implementation Status (as of 2026-12-11)
+
+Not built. This document is still a plan. What exists today is groundwork only:
+
+- **Bot:** the Meta Ads & Analytics Bot (`analytics` in `lib/marketing/bots.ts`) is defined, with **no tools** (`defaultTools: []`) and handoff targets `intel` and `seo`.
+- **Connection form:** a `meta_ads` form (`ad_account_id`, `access_token`, optional `pixel_id`) exists in `lib/marketing/connector-schemas.ts` and is saved to `department_connections`. `app/api/marketing/connections/test/route.ts` checks the token against Graph API `v25.0/me`, but nothing calls the Marketing API or CAPI.
+- **Ad cap setting:** `marketing_department_settings.ad_daily_cap_usd` is stored and shown in settings, but nothing enforces it.
+- **Policy pieces this design reuses:** the deletion guard in `lib/policy/rules.ts` (`limitsHit` / `max_amount_usd` / `max_recipients_per_day`), the public-tool publish gate in `lib/policy/check.ts`, and LLM spend caps (`DAILY_COST_CAP_USD`, `todaySpendUsd`, plus hierarchical `budget_policies` from `20261207020000_budget_policies.sql`) in `lib/policy/budget.ts`.
+
+**Not built yet:** every tool in §4.2, every `meta_*` table in §4.1, `content_items.kind = 'ad_creative'` (not in the kind check), `lib/connectors/meta-ads.ts` / `meta-capi.ts`, `workflows/meta-ads-sync.ts`, `adSpendBlockedReason`, and the paid-media rule limits.
+
+---
+
 ## 1. Executive Overview & Real-World Benchmarks
 
 ### 1.1 Strategic Role in Ai-CEO

@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { DOCUMENT_KINDS } from "@/lib/knowledge/kinds";
+import { deleteDocument, ingestDocument, reindexDocument } from "@/lib/knowledge/ingest";
 
 const DocumentSchema = z.object({
   title: z.string({ error: "a title is required" }).trim().min(1, { error: "a title is required" }).max(200),
@@ -37,14 +38,16 @@ export async function POST(request: Request) {
   const businessId = await firstBusinessId();
   if (!businessId) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
-  const { data, error } = await getSupabase()
-    .from("documents")
-    .insert({ business_id: businessId, ...parsed.data })
-    .select("id")
-    .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  await log(businessId, "document_added", parsed.data.title);
-  return NextResponse.json({ id: data.id });
+  try {
+    const doc = await ingestDocument(
+      { businessId, ...parsed.data, scope: {}, source: { type: "manual" } },
+      (task) => after(task),
+    );
+    await log(businessId, "document_added", parsed.data.title);
+    return NextResponse.json({ id: doc.id, index_status: doc.index_status, chunks: doc.chunks, ...(doc.error ? { index_error: doc.error } : {}) });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+  }
 }
 
 export async function PUT(request: Request) {
@@ -62,7 +65,9 @@ export async function PUT(request: Request) {
     .select("id");
   if (!data?.length) return NextResponse.json({ error: "document not found" }, { status: 404 });
   await log(businessId, "document_updated", parsed.data.title);
-  return NextResponse.json({ id: body.id });
+  // Re-chunk and re-embed the new text; a failure shows on the document's index status.
+  const indexed = await reindexDocument(body.id, (task) => after(task)).catch((err: Error) => ({ index_status: "failed", error: err.message }));
+  return NextResponse.json({ id: body.id, index_status: indexed.index_status });
 }
 
 export async function DELETE(request: Request) {
@@ -70,13 +75,8 @@ export async function DELETE(request: Request) {
   const businessId = await firstBusinessId();
   if (!id || !businessId) return NextResponse.json({ error: "document id required" }, { status: 400 });
 
-  const { data } = await getSupabase()
-    .from("documents")
-    .delete()
-    .eq("id", id)
-    .eq("business_id", businessId)
-    .select("title");
-  if (!data?.length) return NextResponse.json({ error: "document not found" }, { status: 404 });
-  await log(businessId, "document_removed", data[0].title);
+  const title = await deleteDocument(businessId, id).catch(() => null);
+  if (!title) return NextResponse.json({ error: "document not found" }, { status: 404 });
+  await log(businessId, "document_removed", title);
   return NextResponse.json({ removed: id });
 }

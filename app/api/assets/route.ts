@@ -105,8 +105,9 @@ export async function GET(request: Request) {
     created_at: (d.updated_at as string) || (d.created_at as string),
   }));
 
-  for (const file of listDeliverables()) {
-    docs.unshift({
+  // Newest file first, ahead of database documents.
+  docs.unshift(
+    ...listDeliverables().map((file) => ({
       id: `file:${file.filename}`,
       title: file.filename,
       kind: `file:${file.format}`,
@@ -116,9 +117,9 @@ export async function GET(request: Request) {
       download_url: file.download_url,
       format: file.format,
       size_bytes: file.size_bytes,
-      created_at: new Date().toISOString(),
-    });
-  }
+      created_at: file.modified_at ?? new Date().toISOString(),
+    })),
+  );
 
   const media: AssetMedia[] = (contentRes.data ?? []).map((c) => {
     const urls = Array.isArray(c.media_urls) ? (c.media_urls as string[]) : [];

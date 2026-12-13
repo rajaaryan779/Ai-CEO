@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 **Ai-CEO** is an AI operating team console for a startup (seeded with **OyeLabs**, `oyelabs.com`): a human founder submits a business objective, an AI CEO turns it into concrete tasks, department agents (**Marketing** and **Sales**) execute them through a code-enforced policy engine and publish gate, a world-model simulator / KPI intake tracks metrics, and executive reviewers (**CFO**, **COO**, **Chief of Staff**) report on company health.
 
-Read [`PRODUCT.md`](PRODUCT.md), [`DESIGN.md`](DESIGN.md), [`STEVE_PLAN.md`](STEVE_PLAN.md), and [`docs/departments/`](docs/departments/) for product principles, visual design ("Ember"), and department specs.
+Read [`PRODUCT.md`](PRODUCT.md), [`DESIGN.md`](DESIGN.md), [`STEVE_PLAN.md`](STEVE_PLAN.md), and [`docs/departments/`](docs/departments/) for product principles, visual design ("Ember"), and department specs. Subsystem docs: [`docs/knowledge-rag.md`](docs/knowledge-rag.md) (RAG / knowledge graph backend), [`docs/knowledge-ui.md`](docs/knowledge-ui.md) (knowledge base UI), [`docs/intelligence-bot.md`](docs/intelligence-bot.md) (Marketing's research bot and web search).
 
 ---
 
@@ -34,9 +34,11 @@ This repository includes a pre-built Graphify knowledge graph in `graphify-out/`
 
 - **Framework**: Next.js 16.4 (App Router, Turbopack) + React 19 + TypeScript
 - **UI**: Tailwind CSS v4 (`@tailwindcss/turbopack`), `shadcn` / `@base-ui/react`, `lucide-react`, `motion`
-- **Database & Realtime**: Supabase (Postgres, full-text search, Realtime), local via Supabase CLI + Docker (`supabase/migrations/`, `supabase/seed.sql`)
+- **Database & Realtime**: Supabase (Postgres, full-text search, pgvector, Realtime) — local via Supabase CLI + Docker, or a hosted project with `supabase/migrations/*.sql` applied by hand in the SQL editor (`supabase/seed.sql` for demo data)
 - **Durable Workflows**: Vercel `workflow` (`withWorkflow` in `next.config.ts`, `"use workflow"` / `"use step"` in `workflows/*.ts`)
-- **Agent Runtime**: Claude Code CLI headless mode (`claude -p --output-format json`) wrapped in `lib/agents/claude-cli.ts` (`generateJson`, `generateText`) with Zod schemas (`lib/agents/schemas.ts`)
+- **Agent Runtime**: Claude Code CLI headless mode (`claude -p --output-format json`) wrapped in `lib/agents/claude-cli.ts` (`generateJson`, `generateText`) with Zod schemas (`lib/agents/schemas.ts`). `lib/agents/llm-adapter.ts` (`resolveAgentModelConfig`, `generateJsonForAgent`) routes an agent to its own provider (Anthropic, OpenAI-compatible, Gemini) when it has a saved API key — in Supabase or the local fallback store `.local-data/agent-store.json` (`lib/agents/local-store.ts`) — and otherwise falls back to `claude -p`
+- **Knowledge / RAG**: local embeddings with `@huggingface/transformers` (`Xenova/bge-small-en-v1.5`, 384-d, model cached in `.local-data/models`), document extraction with `unpdf`, `mammoth`, `@mozilla/readability` + `linkedom`; these native/heavy packages are listed in `serverExternalPackages` in `next.config.ts`
+- **Web search**: provider chain in `lib/intelligence/web-search.ts` (OpenSERP → SearXNG → Serper → Brave → Tavily → keyless HTML engines → `claude -p`); a local SearXNG is auto-started by `instrumentation.ts` → `lib/intelligence/searxng-autostart.ts`
 - **MCP Integration**: `@modelcontextprotocol/sdk` (`lib/mcp/*`) supporting stdio, HTTP/API-key, and OAuth-connected external servers
 
 ---
@@ -71,7 +73,9 @@ This repository includes a pre-built Graphify knowledge graph in `graphify-out/`
 ### 4. Executives, Campaigns, Knowledge & Sales
 - **Executives** (`lib/agents/executives.ts`, `workflows/executives.ts`): `cfo`, `coo`, `chief_of_staff`, plus `marketing` weekly review. All numeric facts are computed deterministically in TypeScript/SQL before passing to `generateJson(ReportSchema, ...)`.
 - **Campaigns** (`lib/campaigns/flow.ts`, `lib/campaigns/math.ts`, `workflows/campaign.ts`): Campaign briefs -> founder approval -> linked objective + durable mid-point and end-date readout workflows.
-- **Knowledge & Lessons** (`lib/knowledge/search.ts`, `lib/agents/lessons.ts`, `workflows/lessons.ts`): Postgres full-text search over `documents` (`brand`, `messaging`, `playbook`, `faq`, etc.) plus distilled vs. templated lessons.
+- **Knowledge (RAG + graph + CAG)** (`lib/knowledge/`): uploads and agent outputs go through `extract.ts` → `ingest.ts` → `chunk.ts` → `embed.ts` (local 384-d vectors in `document_chunks`) → `graph.ts` (LightRAG-style `kg_entities` / `kg_relations` / `kg_mentions`, built with the owning agent's model). `retrieve.ts` does hybrid search (full-text + vectors fused with RRF, plus one graph hop) and `cag.ts` builds a stable, cacheable knowledge pack; both are used by `ceo.ts`, `department.ts` and agent chat. Scopes are `company`, `dept:<x>` and `agent:<key>`. API: `app/api/knowledge/{documents,reindex,search,graph}`; UI: `components/knowledge/knowledge-base.tsx` (Overview Database tab, `/knowledge`, Marketing "Database & RAG", each agent's Documents tab). `search.ts` keeps the old `search_documents` full-text fallback. Details: [`docs/knowledge-rag.md`](docs/knowledge-rag.md), [`docs/knowledge-ui.md`](docs/knowledge-ui.md).
+- **Lessons** (`lib/agents/lessons.ts`, `workflows/lessons.ts`): distilled vs. templated lessons.
+- **Marketing bots & Intelligence Bot** (`lib/marketing/bots.ts`, `lib/marketing/skills/*.md`): Marketing runs as six bots (`intel`, `seo`, `creative`, `scheduler`, `publisher`, `analytics`) inside the `marketing` registry entry. The Intelligence Bot's tools live in `lib/tools/intelligence.ts` and `lib/tools/intelligence-signals.ts`, backed by `lib/intelligence/*` (crawler, web search, competitor report, keywords, pricing, site changes, news, community, hiring, URL safety, deliverables in `.local-data/deliverables/`). Details: [`docs/intelligence-bot.md`](docs/intelligence-bot.md).
 - **Sales Pipeline** (`lib/sales/pipeline.ts`, `lib/sales/score.ts`, `lib/sales/stages.ts`): Contacts with `consent_basis`, lead scoring, and 6-stage deal progression with observable exit criteria.
 
 ---
@@ -80,25 +84,28 @@ This repository includes a pre-built Graphify knowledge graph in `graphify-out/`
 
 | Path | Purpose |
 |---|---|
-| `app/` | Next.js App Router pages (`/`, `/agents`, `/campaigns`, `/company`, `/connections`, `/data`, `/knowledge`, `/pipeline`, `/rules`, `/team`) and `app/api/` route handlers |
-| `components/` | Dashboard UI components (`shadcn`/base-ui, `org-map.tsx`, `spotlight.tsx`, `theme-toggle.tsx`, etc.) |
-| `lib/agents/` | `registry.ts`, `ceo.ts`, `department.ts`, `claude-cli.ts`, `executives.ts`, `evaluator.ts`, `lessons.ts`, `recommendations.ts`, `human.ts`, `roster.ts`, `schemas.ts`, `usage.ts`, `colors.ts` |
+| `app/` | Next.js App Router pages (`/`, `/agents`, `/agents/[id]`, `/campaigns`, `/company`, `/connections`, `/data`, `/departments/marketing` (+ `/agents/[botId]`), `/knowledge`, `/pipeline`, `/rules`, `/team`) and `app/api/` route handlers (incl. `api/knowledge/*`, `api/agents/[agentKey]/{chat,config,secret}`, `api/marketing/*`) |
+| `components/` | Dashboard UI components (`shadcn`/base-ui, `org-map.tsx`, `spotlight.tsx`, `theme-toggle.tsx`, `agent-chat-panel.tsx`, etc.); `components/knowledge/` (knowledge base UI), `components/marketing/` (Marketing office, agent detail, Database & RAG tab) |
+| `lib/agents/` | `registry.ts`, `ceo.ts`, `department.ts`, `claude-cli.ts`, `llm-adapter.ts`, `llm-endpoints.ts`, `prompt-cache.ts`, `local-store.ts`, `chat.ts`, `session.ts`, `priority.ts`, `executives.ts`, `evaluator.ts`, `lessons.ts`, `recommendations.ts`, `human.ts`, `roster.ts`, `schemas.ts`, `usage.ts`, `colors.ts` |
 | `lib/policy/` | `check.ts`, `rules.ts`, `scopes.ts`, `budget.ts`, `approvals.ts`, `expert-review.ts`, `sign-off.ts` |
-| `lib/tools/` | Built-in department tool implementations (`marketing.ts`, `sales.ts`) |
+| `lib/tools/` | Built-in department tool implementations (`marketing.ts`, `sales.ts`, `intelligence.ts`, `intelligence-signals.ts`) |
+| `lib/intelligence/` | Intelligence Bot internals: `crawler.ts`, `web-search.ts`, `searxng-autostart.ts`, `competitor-report.ts`, `keywords.ts`, `pricing.ts`, `site-changes.ts`, `news.ts`, `community.ts`, `hiring.ts`, `url-safety.ts`, `deliverables.ts`, etc. |
 | `lib/connectors/` | External integrations (`wordpress.ts`, `linkedin.ts`, `email.ts`, `community.ts`, `unsubscribe.ts`) — dry-run when env keys are unset |
 | `lib/mcp/` | MCP client, server config, OAuth (`oauth.ts`), and agent tool adapter (`agent-tools.ts`, `names.ts`) |
 | `lib/campaigns/` | Campaign lifecycle & math (`flow.ts`, `math.ts`) |
 | `lib/company/` | Company profile parsing & runway helpers (`profile.ts`) |
 | `lib/kpis/` | KPI metric definitions, CSV parser, intake & ingestion (`metrics.ts`, `csv.ts`, `intake.ts`, `ingest.ts`) |
-| `lib/knowledge/` | Document kinds & FTS search (`kinds.ts`, `search.ts`) |
-| `lib/marketing/` | Marketing weekly review facts & SEO helpers (`review.ts`, `seo.ts`) |
+| `lib/knowledge/` | Local RAG + knowledge graph + CAG: `extract.ts`, `chunk.ts`, `embed.ts`, `ingest.ts`, `graph.ts`, `retrieve.ts`, `cag.ts`, `core.ts` (pure helpers), `search.ts` (FTS fallback), `kinds.ts` |
+| `lib/marketing/` | Marketing bots, workspace and skills (`bots.ts`, `bot-skills.ts`, `skills/*.md`, `workspace.ts`), weekly review & SEO (`review.ts`, `seo.ts`), `claims.ts`, `rag.ts`, `model-discovery.ts`, `connector-schemas.ts` |
 | `lib/sales/` | Pipeline, lead scoring, stage rules (`pipeline.ts`, `score.ts`, `stages.ts`) |
 | `lib/supabase/` | `server.ts` and `admin.ts` (service-role client for `mcp_oauth`, etc.) |
 | `lib/world/` | `simulate.ts` (MVP KPI simulator) |
-| `workflows/` | Durable Vercel workflows (`task-run.ts`, `campaign.ts`, `executives.ts`, `lessons.ts`) |
+| `workflows/` | Durable Vercel workflows (`task-run.ts`, `campaign.ts`, `executives.ts`, `lessons.ts`, `intelligence.ts`) |
+| `instrumentation.ts` | Server start hook; auto-starts local SearXNG |
 | `supabase/` | `config.toml`, `migrations/*.sql`, `seed.sql` |
-| `docs/departments/` | Department specs (`marketing.md`, `sales.md`) |
+| `docs/` | Department specs (`departments/`), Marketing growth specs (`marketing-growth/`), subsystem docs (`knowledge-rag.md`, `knowledge-ui.md`, `intelligence-bot.md`), plans (`superpowers/plans/`) |
 | `scripts/` | Local dev utilities (`mcp-test-server.mjs`) |
+| `.local-data/` | Git-ignored runtime data: `agent-store.json` (local agent keys/chat fallback), `models/` (embedding model cache), `deliverables/` |
 | `graphify-out/` | Graphify knowledge graph (`graph.json`, `GRAPH_REPORT.md`, `graph.html`, `manifest.json`) |
 
 ---
@@ -108,5 +115,6 @@ This repository includes a pre-built Graphify knowledge graph in `graphify-out/`
 1. **Numbers come from code, not the model**: Never ask the LLM to invent KPIs, spend totals, or counts. Compute facts in TypeScript/SQL and pass them into prompts.
 2. **Public actions require draft → gate → approve → publish**: Never create a tool that both writes and publishes without going through `content_items` and `checkPolicy`.
 3. **Preserve UI/Brand**: Follow `DESIGN.md` (Ember dark theme, `#09090b` ground, `#dc2626` primary crimson, `#f59e0b` amber for founder attention) and keep the UI business-agnostic.
-4. **Unit checks**: Many `lib/` modules have colocated `*.check.mjs` verification scripts (e.g., `node lib/policy/rules.check.mjs`, `node lib/sales/stages.check.mjs`, `node lib/marketing/seo.check.mjs`). Run relevant `*.check.mjs` scripts, `npm run lint`, and `npm run build` after changes.
-5. **Local Supabase**: `npx supabase start` and `npx supabase db reset` (wipes and reseeds OyeLabs demo data).
+4. **Unit checks**: Many `lib/` modules have colocated `*.check.mjs` verification scripts (e.g., `node lib/policy/rules.check.mjs`, `node lib/sales/stages.check.mjs`, `node lib/knowledge/knowledge.check.mjs`, `node lib/intelligence/research.check.mjs`). They import `.ts` files directly (Node's type stripping; `allowImportingTsExtensions` in `tsconfig.json`). Run relevant `*.check.mjs` scripts, `npm run lint`, and `npm run build` after changes.
+5. **Supabase**: locally, `npx supabase start` and `npx supabase db reset` (wipes and reseeds OyeLabs demo data). On a hosted project, apply new files from `supabase/migrations/` by hand in the SQL editor (the newest, `20261214*`, add the knowledge graph/RAG tables and `intel_snapshots`).
+6. **Environment**: secrets live in `.env.local` (never commit). Besides Supabase keys, optional: `SEARXNG_URL` / `SEARXNG_PYTHON` / `SEARXNG_LAUNCHER` / `SEARXNG_AUTOSTART`, `OPENSERP_BASE_URL`, `SERPER_API_KEY`, `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET`, connector keys (WordPress, LinkedIn, Resend), `NOTIFY_WEBHOOK_URL`, `INGEST_TOKEN`. See [`docs/intelligence-bot.md`](docs/intelligence-bot.md) for the search variables.

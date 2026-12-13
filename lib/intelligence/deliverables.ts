@@ -7,6 +7,8 @@ export type DeliverableFile = {
   path: string;
   download_url: string;
   size_bytes: number;
+  // Set for files listed from disk.
+  modified_at?: string;
 };
 
 const DELIVERABLES_DIR = path.join(process.cwd(), ".local-data", "deliverables");
@@ -106,8 +108,11 @@ export function listDeliverables(): DeliverableFile[] {
         path: fullPath,
         download_url: `/api/marketing/deliverables?file=${encodeURIComponent(filename)}`,
         size_bytes: stat.size,
+        modified_at: stat.mtime.toISOString(),
       };
-    });
+    })
+    // Newest first, so "latest deliverables" really are the latest.
+    .sort((a, b) => b.modified_at.localeCompare(a.modified_at));
 }
 
 export function readDeliverableFile(filename: string): { filename: string; content: Buffer; contentType: string } | null {

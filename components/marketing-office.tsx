@@ -22,6 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -50,7 +51,7 @@ const BOTS: BotNode[] = [
     x: 165,
     y: 155,
     status: "active",
-    tools: ["ingest_product_surface", "monitor_competitors", "mine_market_reviews", "synthesize_market_gaps"],
+    tools: MARKETING_BOTS.find((b) => b.id === "intel")?.defaultTools ?? [],
     inputs: "Company profile, competitor URLs, review signals",
     outputs: "ODI-ranked market gaps, Messaging House, Claims Library",
     collaboratesWith: ["SEO / GEO / AEO Bot", "Content & Creative Bot", "Ads & Analytics Bot"],

@@ -3,14 +3,35 @@
 **Status:** Architectural Specification (Reverse-Engineered from Paperclip `ultron`)  
 **Target Codebase:** `f:\Ai-CEO`  
 **Reference Codebase:** `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron`  
-**Last Updated:** December 2026  
+**Last Updated:** 2026-12-11 (§0 added; the Paperclip sections are unchanged)  
+
+---
+
+## 0. What Ai-CEO Has Built (2026-12-11)
+
+Part of §6 now exists, in a simpler shape than proposed:
+
+| Proposed in §6 | Built | Where |
+|---|---|---|
+| `agent_bots` table | `marketing_bot_configs` keyed by `(business_id, bot_id)` with text ids. Bot definitions (`intel`, `seo`, `creative`, `scheduler`, `publisher`, `analytics`, their `defaultTools` and handoff targets) stay in code. Rows also hold settings for non-bot agents (CEO, Marketing Head, Sales) | `lib/marketing/bots.ts`, migrations `20261207010000`, `20261210000000`, `20261210010000` |
+| Model profile / adapter | Per agent: `adapter_type` (`claude_local` default, or `anthropic_api`, `openai_api`, `openrouter`, `gemini_api`, `nvidia_api`, `deepseek_api`, `custom_http`), `model_tier` (haiku/sonnet/opus), `model_id`, `endpoint_url`, `custom_headers`, `timeout_sec` (used as the call timeout). A saved API key switches `claude_local` to that provider's API. No cheap/default profile pair | `resolveAgentModelConfig` in `lib/agents/llm-adapter.ts` |
+| Scoped secrets | `bot_secrets` (service role only; masked in the UI). If the service role key is missing, keys fall back to `.local-data/agent-store.json` (local dev only) | `lib/agents/local-store.ts`, `/api/marketing/bots/[botId]/secret`, `/api/agents/[agentKey]/secret` |
+| Permissions | Per-bot `allowed_tools`, `approval_tools`, `blocked_tools`, `enabled` (paused bot = its tasks stay queued), enforced in `runDeptTask` (`botScopeFor`, `scopeDeptToBot`) | `lib/agents/department.ts` |
+| `budget_policies` / `budget_incidents` | Built with scopes `company`, `department`, `agent` (a bot is `agent` scope `marketing:<bot>`), windows `daily`, `calendar_month_utc`, `lifetime`, 80% warning and hard stop; checked before tasks and chats. No `campaign` scope | `lib/policy/budget.ts`, migration `20261207020000` |
+| Run policy / heartbeat | Columns saved from the bot page (`heartbeat_enabled`, `heartbeat_interval_sec`, `max_concurrent_runs`, `wake_on_demand`, `cooldown_sec`, `continue_after_max_turn`, `continuation_attempts`, `continuation_delay_sec`, `grace_sec`, `env_vars`) but **not enforced**: no heartbeat workflow, cooldown or concurrency guard | `components/marketing/agent-detail-page.tsx` |
+| Chain of command | `reports_to` column; in code every bot reports to Marketing Head and Marketing Head to the CEO (`marketing_handoffs`, `events.type = department_report_to_ceo`) | `lib/agents/department.ts` |
+| `tasks` additions | `bot_id`, `priority`, `delegated_by` (and `parent_task_id`, which predates this doc). No `blocked_by_task_ids`, `responsible_member_id` or `escalation_at` | migration `20261211000000` |
+| Bot detail UI on `/agents` | Per-bot window `/departments/marketing/agents/[botId]` (identity, adapter/model/key, instructions, run policy, credit cap, tool permissions, live runs; tabs Workspace & Chat, Documents, Media). Other agents get chat + credentials on `/agents/[id]` | `components/marketing/agent-detail-page.tsx`, `app/agents/[id]/page.tsx` |
+| Chat | `agent_messages`, `agent_chat_sessions` (session rotation and compaction). Chat cannot run tools; **Delegate Task** creates and runs a task | `app/api/agents/[agentKey]/chat/route.ts`, `lib/agents/chat.ts` |
+
+Not built: `bot_runs` run ledger, `workflows/heartbeat.ts`, dependency wakeups, `mcp_servers.installed_bot_ids` (MCP tools are assigned per department), bot-level trust presets, config revisions.
 
 ---
 
 ## 1. Executive Overview & Industry Benchmarks
 
 ### Why Production Agent Settings Matter
-`Ai-CEO` currently operates with one agent per department (`marketing`, `sales`) defined in `lib/agents/registry.ts`, a daily global/per-agent USD cap in `lib/policy/budget.ts`, and sequential durable execution in `workflows/task-run.ts`. While clean for an MVP, scaling to an enterprise-ready AI operating team—where a department (e.g., Marketing) comprises multiple specialized bots (SEO Writer, Lifecycle Marketer, Community Manager, Intelligence Analyst) collaborating asynchronously—requires **production-grade control planes**.
+When this was written, `Ai-CEO` operated with one agent per department (`marketing`, `sales`) defined in `lib/agents/registry.ts`, a daily global/per-agent USD cap in `lib/policy/budget.ts`, and sequential durable execution in `workflows/task-run.ts` (see §0 for what changed). While clean for an MVP, scaling to an enterprise-ready AI operating team—where a department (e.g., Marketing) comprises multiple specialized bots (SEO Writer, Lifecycle Marketer, Community Manager, Intelligence Analyst) collaborating asynchronously—requires **production-grade control planes**.
 
 Empirical industry data from 2025–2026 underscores why naive "prompt-and-pray" configurations fail in production:
 * **Budget Overruns Are the Norm:** Joint research from Mavvrik and Benchmarkit found that **80–85% of enterprises miss their AI infrastructure budget forecasts by more than 25%** because autonomous multi-step loops and recursive tool calls multiply token consumption unpredictably ([Mavvrik / Grep.ai](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFhJ_QEZ-PejK7jyQDqjLa8rO9bYrl9YwvkizVzmvvd1p-sXo96Mx-jIzoMjFYgb36JqfZoBXpAaD9t3XvuLsLwLcnm-LUPhS6MyvU3SFyLmwgwZZN6okd1O5KboCdyDZN6Glp16DrA3hvJ0A==)).
@@ -207,7 +228,7 @@ Paperclip does not use a rigid, hard-coded `departments` table. Instead, it mode
 
 ## 6. How to Add This to `Ai-CEO`
 
-`Ai-CEO` already has strong foundations (`REGISTRY` in `lib/agents/registry.ts`, `checkPolicy` in `lib/policy/check.ts`, `spendBlockedReason` in `lib/policy/budget.ts`, `workflows/task-run.ts`, `lib/mcp/`). Below are the exact integration points to bring Paperclip's production architecture into `Ai-CEO` incrementally.
+`Ai-CEO` already has strong foundations (`REGISTRY` in `lib/agents/registry.ts`, `checkPolicy` in `lib/policy/check.ts`, `spendBlockedReason` in `lib/policy/budget.ts`, `workflows/task-run.ts`, `lib/mcp/`). Below are the exact integration points to bring Paperclip's production architecture into `Ai-CEO` incrementally. This is the original proposal; §0 says which parts were built and under what names.
 
 ### 6.1 Postgres Schema Additions (`supabase/migrations/`)
 Add a new migration (after `20261207000000_marketing_intelligence.sql`):
@@ -261,6 +282,8 @@ Add a new migration (after `20261207000000_marketing_intelligence.sql`):
 ---
 
 ## 8. Phased Implementation Roadmap (MVP -> Production)
+
+Status (2026-12-11): Phase 1 budgets are done (without `installed_bot_ids` or a cheap model profile). Phase 2 is done in the `marketing_bot_configs` form (six bots with scoped tools and a per-bot settings page) without `bot_runs`. Phase 3 is not started.
 
 1. **Phase 1 — Budget & Context Hygiene (Low Risk, High ROI):**
    * Add `budget_policies` (80% warn + 100% hard-stop) and `installed_bot_ids` on `mcp_servers`.

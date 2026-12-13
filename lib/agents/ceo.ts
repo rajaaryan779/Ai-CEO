@@ -4,16 +4,20 @@ import { generateJson } from "@/lib/agents/claude-cli";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { DEPARTMENT_IDS, departmentDef } from "@/lib/agents/registry";
-import { intelligenceBrief, knowledgeText, searchKnowledge } from "@/lib/knowledge/search";
+import { intelligenceBrief } from "@/lib/knowledge/search";
+import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
+import { knowledgePack } from "@/lib/knowledge/cag";
 import { findMember, teamBrief, teamFor } from "@/lib/team";
 import { announceHumanTask } from "@/lib/agents/human";
 import { campaignBrief } from "@/lib/campaigns/math";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
 
 const DEPARTMENT_LIST = DEPARTMENT_IDS.map((id) => `'${id}' (${departmentDef(id).summary})`).join(", ");
 
 const PLAN_SHAPE =
   `{"tasks": [{"agent": ${[...DEPARTMENT_IDS, "human"].map((id) => `"${id}"`).join("|")}, ` +
-  '"assignee": string (only when agent is "human": the team member\'s name), "description": string, ' +
+  '"assignee": string (only when agent is "human": the team member\'s name), ' +
+  `"bot_id": ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `"${b.id}"`).join("|")} (only when agent is "marketing": the specialist bot), "description": string, ` +
   '"priority": "low"|"medium"|"high", ' +
   '"predicted_effect": {"metric": string, "expected_delta": number, "window_hours": number, "confidence": number (0-1)}}], ' +
   '"rationale": string (2-3 sentences: why this plan beats the alternatives), ' +
@@ -73,8 +77,9 @@ export async function planForObjective(objectiveId: string) {
   const { data: campaign } = objective.campaign_id
     ? await supabase.from("campaigns").select("*").eq("id", objective.campaign_id).maybeSingle()
     : { data: null };
-  const [hits, intelText, { data: deptReports }] = await Promise.all([
-    searchKnowledge(business.id, objective.text),
+  const [retrieved, pack, intelText, { data: deptReports }] = await Promise.all([
+    retrieveKnowledge({ businessId: business.id, agentKey: "ceo", query: objective.text }),
+    knowledgePack({ businessId: business.id, agentKey: "ceo" }),
     intelligenceBrief(business.id),
     supabase
       .from("events")
@@ -90,12 +95,12 @@ export async function planForObjective(objectiveId: string) {
       return `- [${p?.from_department ?? r.agent}/${p?.bot_id ?? "head"}] ${p?.summary ?? "completed task"}`;
     })
     .join("\n");
-  if (hits.length) {
+  if (retrieved.chunks.length) {
     await supabase.from("events").insert({
       business_id: business.id,
       agent: "ceo",
       type: "knowledge_used",
-      payload: { objective_id: objectiveId, documents: hits.map((h) => h.title) },
+      payload: { objective_id: objectiveId, documents: [...new Set(retrieved.chunks.map((c) => c.title))] },
     });
   }
 
@@ -107,18 +112,21 @@ export async function planForObjective(objectiveId: string) {
       "and keep any spend proportional to its monthly burn and runway. " +
       `These departments exist: ${DEPARTMENT_LIST}. ` +
       "Assign each task to whichever department fits it best; use only the departments the objective " +
-      "actually needs. Use agent \"human\" with a team member's name as assignee only for work that needs a " +
+      `actually needs. For a marketing task also pick the specialist bot_id: ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `'${b.id}' (${b.roleSummary})`).join(", ")}. ` +
+      "Competitor, market and customer research goes to 'intel'. " +
+      "Use agent \"human\" with a team member's name as assignee only for work that needs a " +
       "person: signing, paying, hiring decisions, calls or meetings, or anything no department's tools can do. " +
       "Keep each task to one " +
       "concrete action, with specific numbers (e.g. a dollar amount) when relevant. Explain why you chose " +
-      `this plan and which approaches you rejected, for the founder's decision log. JSON shape: ${PLAN_SHAPE}`,
+      `this plan and which approaches you rejected, for the founder's decision log. JSON shape: ${PLAN_SHAPE}` +
+      (pack ? `\n\n${pack}` : ""),
     [
       companyText,
       `Objective: ${objective.text} (target: ${objective.target_metric} -> ${objective.target_value})`,
       ...(campaign ? [campaignBrief(campaign)] : []),
       `Current KPIs: ${JSON.stringify(Object.fromEntries(latestByMetric))}`,
       `Lessons so far: ${lessons?.length ? JSON.stringify(lessons) : "none yet"}`,
-      `Relevant company documents (follow them when they apply):\n${knowledgeText(hits)}`,
+      `Relevant company documents (follow them when they apply; cite as [n]):\n${retrieved.contextText || "No matching company documents."}`,
       ...(intelText ? [intelText] : []),
       ...(ceoKnowledgeUpdates ? [`Recent department reports to AI CEO:\n${ceoKnowledgeUpdates}`] : []),
       `Team (people who can take human tasks):\n${teamBrief(team)}`,
@@ -141,6 +149,7 @@ export async function planForObjective(objectiveId: string) {
         agent: t.agent,
         assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
         description: t.description,
+        bot_id: t.agent === "marketing" ? (t.bot_id ?? null) : null,
         priority: t.priority ?? "medium",
         delegated_by: "ceo",
         status: "queued",

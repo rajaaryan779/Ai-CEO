@@ -3,7 +3,7 @@ import { z } from "zod";
 import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
-import { resolveAgentChat } from "@/lib/agents/chat";
+import { normalizeChatReply, resolveAgentChat } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
 import { generateTextForAgent, resolveAgentModelConfig, streamPayloadForAgent, type PromptPayload } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
@@ -20,6 +20,9 @@ import { planForObjective } from "@/lib/agents/ceo";
 import { webSearch } from "@/lib/intelligence/web-search";
 import { crawlWebsite } from "@/lib/intelligence/crawler";
 import { listDeliverables } from "@/lib/intelligence/deliverables";
+import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
+import { knowledgePack } from "@/lib/knowledge/cag";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
@@ -150,11 +153,9 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   void probeErrCheck;
   const missingChatTable = Boolean(probeErr && /agent_messages|schema cache/i.test(probeErr.message));
 
-  let { session: activeSession, usingLocal: usingLocalSession } = await getOrCreateActiveSession(
-    business.id,
-    resolved.agentKey,
-    missingChatTable,
-  );
+  const sessionInit = await getOrCreateActiveSession(business.id, resolved.agentKey, missingChatTable);
+  let activeSession = sessionInit.session;
+  const usingLocalSession = sessionInit.usingLocal;
 
   if (mode === "chat" && shouldRotateSession(activeSession, estimateTokens(message))) {
     activeSession = await rotateSession({
@@ -269,7 +270,10 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     const effectiveAgent = resolved.agent === "cfo" || resolved.agent === "coo" || resolved.agent === "chief_of_staff"
       ? "marketing"
       : resolved.agent;
-    const effectiveBotId = resolved.botId || targetBotId || null;
+    // A target bot only applies to Marketing, and only if it is a real bot.
+    const requestedBot = resolved.botId || targetBotId || null;
+    const effectiveBotId =
+      effectiveAgent === "marketing" && requestedBot && MARKETING_BOTS.some((b) => b.id === requestedBot) ? requestedBot : null;
     const objectiveId = await getOrCreateDirectObjective(business.id);
 
     let { data: task, error: taskErr } = await supabase
@@ -355,7 +359,21 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       ? priorTurns
       : [...priorTurns, { role: "user" as const, content: message }];
 
-  const staticSystem = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.`;
+  // Knowledge pack is stable per corpus version, so it lives in the cacheable static part;
+  // per-message retrieval goes into the dynamic context below.
+  const knowledgeScope = {
+    businessId: business.id,
+    agentKey: resolved.agentKey,
+    department: resolved.agent === "ceo" ? null : resolved.agent,
+  };
+  const [pack, retrieved] = await Promise.all([
+    knowledgePack(knowledgeScope).catch(() => ""),
+    retrieveKnowledge({ ...knowledgeScope, query: message }).catch((err: Error) => {
+      console.warn("[knowledge] chat retrieval failed:", err.message);
+      return null;
+    }),
+  ]);
+  const staticSystem = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.${pack ? `\n\n${pack}` : ""}`;
   let liveResearchContext = "";
 
   // Auto-run compliant live web search & website crawling when chatting with Intelligence Bot
@@ -398,20 +416,9 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   if (attachedContext) {
     assetBlocks.push(`[ATTACHED ASSET CONTEXT]\n${attachedContext}`);
   }
-  const [{ data: recentDocs }, deliverables] = await Promise.all([
-    supabase
-      .from("documents")
-      .select("title, kind, body")
-      .eq("business_id", business.id)
-      .order("updated_at", { ascending: false })
-      .limit(3),
-    Promise.resolve(listDeliverables().slice(0, 4)),
-  ]);
-  if (recentDocs?.length) {
-    assetBlocks.push(
-      `[AVAILABLE DOCUMENTS]\n` +
-        recentDocs.map((d) => `- ${d.title} (${d.kind}): ${String(d.body ?? "").slice(0, 400)}`).join("\n"),
-    );
+  const deliverables = listDeliverables().slice(0, 4);
+  if (retrieved?.contextText) {
+    assetBlocks.push(`[KNOWLEDGE BASE — passages relevant to this message; cite the ones you use as [n]]\n${retrieved.contextText}`);
   }
   if (deliverables.length) {
     assetBlocks.push(
@@ -448,7 +455,8 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     });
   };
 
-  const finalizeAssistantTurn = async (reply: string) => {
+  const finalizeAssistantTurn = async (rawReply: string) => {
+    const reply = normalizeChatReply(rawReply);
     const { data: insertedAssistantMsg } = missingChatTable
       ? { data: null }
       : await supabase
