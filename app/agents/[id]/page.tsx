@@ -13,7 +13,6 @@ import { Sparkline } from "@/components/sparkline";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { AgentIcon, AgentStatus } from "@/components/agent-chip";
-import { AgentChatPanel } from "@/components/agent-chat-panel";
 import { AgentCredentialsCard } from "@/components/agent-credentials-card";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
@@ -172,6 +171,8 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
       : [{ count: 0 }, { count: 0 }, { data: [] }];
   const MCP_PERMISSION: Record<string, string> = { approval: "needs your approval", allowed: "allowed", blocked: "blocked" };
 
+  const chatName = id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name;
+
   return (
     <div className="flex flex-1 flex-col">
       <RealtimeRefresher />
@@ -199,6 +200,12 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           fixedAgentKey={id === "ceo" ? undefined : id}
           showFilters={id === "ceo" || id === "marketing"}
           allowAskAgent
+          chat={{
+            agentKey: id,
+            agentName: chatName,
+            canDelegateToBots: id === "marketing",
+            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
+          }}
         />
 
         {id === "marketing" && (
@@ -246,18 +253,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           <Stat label="Model spend" value={`$${spend.toFixed(2)}`} sub={tokens ? `${formatTokens(tokens)} tokens` : undefined} />
         </dl>
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          <AgentChatPanel
-            agentKey={id}
-            agentName={id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name}
-            canDelegateToBots={id === "marketing"}
-            botOptions={id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : []}
-          />
-          <AgentCredentialsCard
-            agentKey={id}
-            agentName={id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name}
-          />
-        </div>
+        <AgentCredentialsCard agentKey={id} agentName={chatName} />
 
         {id !== "ceo" && (
           <KnowledgeBase

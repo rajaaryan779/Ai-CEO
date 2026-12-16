@@ -5,6 +5,8 @@ import { Bell, Download, FileText, Film, Filter, Image as ImageIcon, MessageSqua
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { AgentChatWorkspace } from "@/components/agent-chat-workspace";
+import { ATTACH_CONTEXT_EVENT, attachAssetToAgentChat } from "@/components/chat-attach";
 
 type AssetDocument = {
   id: string;
@@ -62,10 +64,7 @@ const AGENT_OPTIONS = [
   { value: "sales", label: "Sales Agent" },
 ];
 
-export function attachAssetToAgentChat(label: string, content: string) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("aiceo:attach-context", { detail: { label, content } }));
-}
+export { attachAssetToAgentChat };
 
 export function AgentAssetsPanel({
   mode,
@@ -73,12 +72,20 @@ export function AgentAssetsPanel({
   fixedAgentKey,
   showFilters = false,
   allowAskAgent = false,
+  chat,
 }: {
   mode: "documents" | "media" | "both";
   fixedDepartment?: string;
   fixedAgentKey?: string;
   showFilters?: boolean;
   allowAskAgent?: boolean;
+  /** With mode "both": adds a Chat tab with the agent's full chat and history. */
+  chat?: {
+    agentKey: string;
+    agentName: string;
+    canDelegateToBots?: boolean;
+    botOptions?: Array<{ id: string; name: string }>;
+  };
 }) {
   const [department, setDepartment] = useState(fixedDepartment ?? "all");
   const [agentKey, setAgentKey] = useState(fixedAgentKey ?? "all");
@@ -86,7 +93,15 @@ export function AgentAssetsPanel({
   const [media, setMedia] = useState<AssetMedia[]>([]);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"documents" | "media">(mode === "media" ? "media" : "documents");
+  const [activeTab, setActiveTab] = useState<"documents" | "media" | "chat">(mode === "media" ? "media" : "documents");
+
+  // "Ask agent" on a document or media item opens the Chat tab, which picks the item up.
+  useEffect(() => {
+    if (!chat || mode !== "both") return;
+    const open = () => setActiveTab("chat");
+    window.addEventListener(ATTACH_CONTEXT_EVENT, open);
+    return () => window.removeEventListener(ATTACH_CONTEXT_EVENT, open);
+  }, [chat, mode]);
 
   useEffect(() => {
     let active = true;
@@ -112,6 +127,7 @@ export function AgentAssetsPanel({
     };
   }, [department, agentKey, fixedDepartment, fixedAgentKey]);
 
+  const showChat = Boolean(chat) && mode === "both" && activeTab === "chat";
   const showDocs = mode === "documents" || (mode === "both" && activeTab === "documents");
   const showMedia = mode === "media" || (mode === "both" && activeTab === "media");
 
@@ -136,6 +152,20 @@ export function AgentAssetsPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           {mode === "both" ? (
             <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">
+              {chat && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("chat")}
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 ${
+                    activeTab === "chat"
+                      ? "bg-primary text-primary-foreground font-medium"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <MessageSquare className="size-3.5" />
+                  Chat
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveTab("documents")}
@@ -165,7 +195,7 @@ export function AgentAssetsPanel({
             <div />
           )}
 
-          {showFilters && (
+          {showFilters && !showChat && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="flex items-center gap-1 text-muted-foreground">
                 <Filter className="size-3.5" />
@@ -198,7 +228,14 @@ export function AgentAssetsPanel({
         </div>
       )}
 
-      {loading ? (
+      {showChat && chat ? (
+        <AgentChatWorkspace
+          agentKey={chat.agentKey}
+          agentName={chat.agentName}
+          canDelegateToBots={chat.canDelegateToBots}
+          botOptions={chat.botOptions}
+        />
+      ) : loading ? (
         <p className="py-6 text-center text-xs text-muted-foreground">Loading documents and media...</p>
       ) : (
         <>

@@ -45,8 +45,12 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
         `Default tools: ${def.defaultTools.join(", ")}.`,
         override ? `Custom instructions: ${override}` : "",
         botSkill(botId) ? `Your skill file:\n${botSkill(botId)}` : "",
-        "Answer the founder concisely, grounded in facts and your marketing role. In chat you can discuss and use any live research shown below, " +
-          "but you cannot run your tools or save anything: if the founder wants work done, say which tool you would run and ask them to send it in Delegate mode. Never claim you have started or finished work you have not.",
+        "Answer the founder concisely, grounded in facts and your marketing role.",
+        "When the context below has a [LIVE WEB SEARCH] or [CRAWLED PAGE] block, that search or crawl has already been run for this message. " +
+          "Answer the question directly from it: quote what the results say, cite their URLs, give dates when a snippet shows one, and say that search snippets can lag the live site. " +
+          "If the results don't contain the answer, say so plainly and say what they do show. Never send the founder to Delegate mode just to search, and never reply with a tool call.",
+        "You cannot run your other tools or save anything from chat. Only when the founder wants work done or saved (a competitor analysis, crawl, report, deliverable), " +
+          "say which tool you would run and ask them to send it in Delegate mode. Never claim you have started or finished work you have not.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -81,6 +85,25 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
       .join("\n"),
     canDelegateToBots: isMktgHead,
   };
+}
+
+// True for the canned reply normalizeChatReply writes. Those turns carry no information, and
+// left in the history the model copies them word for word instead of answering.
+export function isChatToolRefusal(content: string): boolean {
+  return /^I'd use \*\*[\w-]+\*\* [\s\S]*but I can't run tools from chat\./.test(content.trim());
+}
+
+// Drop canned tool refusals, and the founder turn each one answered, from the turns sent to the model.
+export function withoutToolRefusals<T extends { role: string; content: string }>(turns: T[]): T[] {
+  const out: T[] = [];
+  for (const turn of turns) {
+    if (turn.role === "assistant" && isChatToolRefusal(turn.content)) {
+      if (out.length > 0 && out[out.length - 1].role === "user") out.pop();
+      continue;
+    }
+    out.push(turn);
+  }
+  return out;
 }
 
 // Chat can't run tools, but models sometimes answer with a bare tool call such as

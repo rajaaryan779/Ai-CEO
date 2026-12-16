@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Flag, ListTodo, Maximize2, MessageSquare, Minimize2, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ATTACH_CONTEXT_EVENT, takePendingChatAttachment } from "@/components/chat-attach";
 
 type ChatMessage = {
   id: string;
@@ -37,12 +38,25 @@ export function AgentChatPanel({
   agentName,
   canDelegateToBots = false,
   botOptions = [],
+  threadId,
+  readOnlyNotice,
+  onTurnComplete,
+  variant = "card",
 }: {
   agentKey: string;
   agentName: string;
   canDelegateToBots?: boolean;
   botOptions?: Array<{ id: string; name: string }>;
+  /** Show this history thread instead of the agent's current chat. */
+  threadId?: string;
+  /** When set, the thread is shown read-only and this replaces the message box. */
+  readOnlyNotice?: ReactNode;
+  /** Called after a message and its reply are saved, so a history list can refresh. */
+  onTurnComplete?: () => void;
+  /** "full" fills its container (the Chat tab); "card" is the compact panel. */
+  variant?: "card" | "full";
 }) {
+  const full = variant === "full";
   const router = useRouter();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +64,9 @@ export function AgentChatPanel({
   const [priority, setPriority] = useState<Priority>("medium");
   const [targetBotId, setTargetBotId] = useState<string>("");
   const [input, setInput] = useState("");
-  const [attachedContext, setAttachedContext] = useState<{ label: string; content: string } | null>(null);
+  const [attachedContext, setAttachedContext] = useState<{ label: string; content: string } | null>(() =>
+    takePendingChatAttachment(),
+  );
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState<string>("");
   const [waitingReply, setWaitingReply] = useState(false);
@@ -61,13 +77,18 @@ export function AgentChatPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    // Loading starts true on mount; callers switch threads by remounting (key={threadId}).
     let active = true;
-    setLoading(true);
-    fetch(`/api/agents/${encodeURIComponent(agentKey)}/chat`)
+    const url = threadId
+      ? `/api/agents/${encodeURIComponent(agentKey)}/sessions?thread=${encodeURIComponent(threadId)}`
+      : `/api/agents/${encodeURIComponent(agentKey)}/chat`;
+    fetch(url)
       .then((r) => r.json())
       .then((json: { messages?: ChatMessage[]; warning?: string; activeSession?: SessionMeta }) => {
         if (active && Array.isArray(json.messages)) {
-          setMessages(json.messages);
+          // The API can return the same row twice (e.g. a retried insert); keep the first copy.
+          const seen = new Set<string>();
+          setMessages(json.messages.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true))));
         }
         if (active && json.warning) setWarning(json.warning);
         if (active && json.activeSession) setSessionMeta(json.activeSession);
@@ -79,17 +100,18 @@ export function AgentChatPanel({
     return () => {
       active = false;
     };
-  }, [agentKey]);
+  }, [agentKey, threadId]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<{ label: string; content: string }>).detail;
       if (detail?.label && detail?.content) {
+        takePendingChatAttachment();
         setAttachedContext(detail);
       }
     };
-    window.addEventListener("aiceo:attach-context", handler);
-    return () => window.removeEventListener("aiceo:attach-context", handler);
+    window.addEventListener(ATTACH_CONTEXT_EVENT, handler);
+    return () => window.removeEventListener(ATTACH_CONTEXT_EVENT, handler);
   }, []);
 
   useEffect(() => {
@@ -180,6 +202,7 @@ export function AgentChatPanel({
                 if (payload.activeSession) setSessionMeta(payload.activeSession);
                 setStreamingText("");
                 setWaitingReply(false);
+                onTurnComplete?.();
               } else if (currentEvent === "error") {
                 setError(payload.error ?? "Agent stream failed");
                 setWaitingReply(false);
@@ -209,6 +232,7 @@ export function AgentChatPanel({
           ...(json.assistantMessage ? [json.assistantMessage] : []),
         ];
       });
+      onTurnComplete?.();
       if (mode === "delegate") router.refresh();
     } catch {
       setError("Network error while contacting agent");
@@ -220,7 +244,15 @@ export function AgentChatPanel({
   }
 
   return (
-    <Card className={expanded ? "fixed inset-4 z-50 flex flex-col border-border bg-card shadow-2xl" : "border-border/80"}>
+    <Card
+      className={
+        expanded
+          ? "fixed inset-4 z-50 flex flex-col border-border bg-card shadow-2xl"
+          : full
+            ? "flex h-full min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none ring-0"
+            : "border-border/80"
+      }
+    >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
         <div className="flex items-center gap-2">
           <MessageSquare className="size-4 text-primary" />
@@ -235,6 +267,7 @@ export function AgentChatPanel({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {!readOnlyNotice && (
           <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5 text-xs">
             <button
               type="button"
@@ -257,6 +290,8 @@ export function AgentChatPanel({
               Delegate Task
             </button>
           </div>
+          )}
+          {!full && (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -265,14 +300,15 @@ export function AgentChatPanel({
           >
             {expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
           </button>
+          )}
         </div>
       </CardHeader>
 
-      <CardContent className={`flex flex-col gap-3 ${expanded ? "flex-1 min-h-0" : ""}`}>
+      <CardContent className={`flex flex-col gap-3 ${expanded || full ? "flex-1 min-h-0" : ""}`}>
         <div
           ref={scrollRef}
           className={`flex flex-col gap-2.5 overflow-y-auto rounded-xl border border-border bg-background/60 p-3 ${
-            expanded ? "flex-1 min-h-0" : "h-[420px]"
+            expanded || full ? "flex-1 min-h-0" : "h-[420px]"
           }`}
         >
           {loading ? (
@@ -288,7 +324,7 @@ export function AgentChatPanel({
               return (
                 <div
                   key={m.id}
-                  className={`flex max-w-[88%] flex-col gap-1 rounded-xl px-3 py-2 text-xs ${
+                  className={`flex max-w-[88%] flex-col gap-1 rounded-xl px-3 py-2 ${full ? "text-sm" : "text-xs"} ${
                     isUser
                       ? "self-end bg-primary/15 text-foreground border border-primary/30"
                       : "self-start bg-card text-foreground border border-border"
@@ -334,6 +370,10 @@ export function AgentChatPanel({
           )}
         </div>
 
+        {readOnlyNotice ? (
+          readOnlyNotice
+        ) : (
+          <>
         {mode === "delegate" && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2">
             <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
@@ -401,6 +441,8 @@ export function AgentChatPanel({
             {sending ? "Sending..." : mode === "delegate" ? "Delegate" : "Send"}
           </Button>
         </form>
+          </>
+        )}
 
         {warning && <p className="text-[11px] text-amber-400">{warning}</p>}
         {error && <p className="text-xs text-destructive">{error}</p>}

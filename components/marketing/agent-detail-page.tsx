@@ -15,6 +15,7 @@ import {
   GitBranch,
   Image as ImageIcon,
   KeyRound,
+  MessageSquare,
   Plus,
   RefreshCw,
   Save,
@@ -24,7 +25,8 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AgentChatPanel } from "@/components/agent-chat-panel";
+import { AgentChatWorkspace } from "@/components/agent-chat-workspace";
+import { ATTACH_CONTEXT_EVENT } from "@/components/chat-attach";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
@@ -150,13 +152,13 @@ export function AgentDetailPage({
   // Handoff Targets
   const [handoffs, setHandoffs] = useState<string[]>(bot.handoff_targets);
 
-  // Tab state ("workspace" | "documents" | "media")
-  const [agentTab, setAgentTab] = useState<"workspace" | "documents" | "media">("workspace");
+  // Tab state ("workspace" | "chat" | "documents" | "media")
+  const [agentTab, setAgentTab] = useState<"workspace" | "chat" | "documents" | "media">("workspace");
 
   useEffect(() => {
-    const switchToChat = () => setAgentTab("workspace");
-    window.addEventListener("aiceo:attach-context", switchToChat);
-    return () => window.removeEventListener("aiceo:attach-context", switchToChat);
+    const switchToChat = () => setAgentTab("chat");
+    window.addEventListener(ATTACH_CONTEXT_EVENT, switchToChat);
+    return () => window.removeEventListener(ATTACH_CONTEXT_EVENT, switchToChat);
   }, []);
 
   // Save state
@@ -453,7 +455,19 @@ export function AgentDetailPage({
             }`}
           >
             <Bot className="size-3.5" />
-            Workspace &amp; Chat
+            Workspace
+          </button>
+          <button
+            type="button"
+            onClick={() => setAgentTab("chat")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
+              agentTab === "chat"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <MessageSquare className="size-3.5" />
+            Chat
           </button>
           <button
             type="button"
@@ -481,6 +495,12 @@ export function AgentDetailPage({
           </button>
         </div>
       </div>
+
+      {agentTab === "chat" && (
+        <div className="mx-auto max-w-7xl px-6 py-6">
+          <AgentChatWorkspace agentKey={`marketing:${bot.id}`} agentName={bot.display_name} />
+        </div>
+      )}
 
       {agentTab === "documents" && (
         <div className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-6">
@@ -1156,8 +1176,6 @@ export function AgentDetailPage({
               </p>
             </div>
           </section>
-
-          <AgentChatPanel agentKey={`marketing:${bot.id}`} agentName={bot.display_name} />
 
           <section className="flex-1 rounded-xl border border-border bg-card p-5">
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">Live Runs Log</h2>

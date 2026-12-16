@@ -3,7 +3,7 @@ import { z } from "zod";
 import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
-import { normalizeChatReply, resolveAgentChat } from "@/lib/agents/chat";
+import { normalizeChatReply, resolveAgentChat, withoutToolRefusals } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
 import { generateTextForAgent, resolveAgentModelConfig, streamPayloadForAgent, type PromptPayload } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
@@ -212,6 +212,9 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     appendLocalMessage(business.id, resolved.agentKey, userMsg);
   }
 
+  // undefined (column left out of the insert) when the session_id migration is not applied.
+  const userSessionId = (insertedUserMsg as { session_id?: string | null } | null)?.session_id ?? undefined;
+
   if (mode === "delegate") {
     if (business.status === "paused") {
       return NextResponse.json({ error: "Business is paused — resume it before delegating tasks." }, { status: 400 });
@@ -254,6 +257,8 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
         .insert({
           business_id: business.id,
           agent_key: resolved.agentKey,
+          // Same session as the founder's message, so the reply shows in that chat's history.
+          session_id: userSessionId,
           role: "assistant",
           task_id: tasks[0]?.id ?? null,
           priority,
@@ -325,6 +330,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       .insert({
         business_id: business.id,
         agent_key: resolved.agentKey,
+        session_id: userSessionId,
         role: "assistant",
         task_id: task.id,
         priority,
@@ -353,7 +359,9 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
   if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
 
-  const priorTurns = await loadSessionTurns(business.id, resolved.agentKey, activeSession, usingLocalSession);
+  const priorTurns = withoutToolRefusals(
+    await loadSessionTurns(business.id, resolved.agentKey, activeSession, usingLocalSession),
+  );
   const turnsForModel =
     priorTurns.length > 0 && priorTurns[priorTurns.length - 1].role === "user" && priorTurns[priorTurns.length - 1].content === message
       ? priorTurns
@@ -379,7 +387,15 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   // Auto-run compliant live web search & website crawling when chatting with Intelligence Bot
   if (resolved.botId === "intel") {
     const urlsInMsg = (message.match(/https?:\/\/[^\s)>\]"']+/gi) ?? []).filter((u) => isPublicHttpsUrl(u)).slice(0, 2);
-    const wantsSearch = /\b(research|search|find|competitor|market|crawl|analyze|latest|trend|compare)\b/i.test(message);
+    // Search for any real question; skip only small talk ("hi", "thanks", "ok") and messages that are just URLs to crawl.
+    const textOnly = message.replace(/https?:\/\/\S+/gi, " ").trim();
+    const smallTalk = /^(hi|hey|hello|thanks|thank you|thx|ok|okay|cool|great|nice|bye|good (morning|evening|night))[\s!.?]*$/i.test(textOnly);
+    const wantsSearch =
+      !smallTalk &&
+      (/\b(research|search|find|competitor|market|crawl|analy[sz]e|latest|trend|compare|news|tweet|post|price|pricing|who|what|when|where|which|how|current|recent|today)\b/i.test(
+        textOnly,
+      ) ||
+        textOnly.split(/\s+/).filter(Boolean).length >= 3);
 
     const blocks: string[] = [];
     if (urlsInMsg.length > 0) {
@@ -401,8 +417,12 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       const searchRes = await webSearch({ query: message.slice(0, 220), maxResults: 5 }).catch(() => null);
       if (searchRes && searchRes.results.length > 0) {
         blocks.push(
-          `[LIVE WEB SEARCH (${searchRes.provider})]\n` +
+          `[LIVE WEB SEARCH (${searchRes.provider}) — already run just now for the founder's message; answer from these results and cite the URLs]\n` +
             searchRes.results.map((r) => `- ${r.title} (${r.url}): ${r.snippet}`).join("\n"),
+        );
+      } else {
+        blocks.push(
+          "[LIVE WEB SEARCH — already run just now for the founder's message, but it returned no results. Say so; do not invent an answer.]",
         );
       }
     }
