@@ -162,6 +162,18 @@ export function dedupePlans(plans: PricePlan[], max = 40): PricePlan[] {
   return out;
 }
 
+// Section headings that are not plan names ("Plans and features", "Compare plans").
+const GENERIC_HEADING = /^(all |our )?(plans?|pricing|prices|features?|compare( plans)?|comparison|plan comparison|faq|frequently asked questions)(\s*(and|&)\s*(features?|pricing|plans?))?$/i;
+
+// A comparison table repeats each plan's price under the table's own heading. Drop a row
+// named after a generic heading when a real plan already has that price and period.
+export function dropComparisonEchoes(plans: PricePlan[]): PricePlan[] {
+  const real = plans.filter((p) => !GENERIC_HEADING.test(p.name.trim()));
+  const key = (p: PricePlan) => `${p.price}|${p.currency}|${p.period ?? ""}`;
+  const realKeys = new Set(real.map(key));
+  return plans.filter((p) => !GENERIC_HEADING.test(p.name.trim()) || !realKeys.has(key(p)));
+}
+
 // Structured data wins when present; the text scan runs only without it.
 export function extractPricing(html: string): { plans: PricePlan[]; method: "json-ld" | "microdata" | "text" | "none" } {
   const { document } = parseHTML(html);
@@ -192,7 +204,7 @@ export function extractPricing(html: string): { plans: PricePlan[]; method: "jso
   }
   if (micro.length) return { plans: dedupePlans(micro), method: "microdata" };
 
-  const text = dedupePlans(extractPricesFromText(linearizeHtml(html)));
+  const text = dropComparisonEchoes(dedupePlans(extractPricesFromText(linearizeHtml(html))));
   return { plans: text, method: text.length ? "text" : "none" };
 }
 

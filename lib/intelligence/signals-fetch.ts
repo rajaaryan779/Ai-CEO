@@ -4,7 +4,9 @@
 // User-Agent. Every host is throttled to about one request per second.
 import { safeFetch, safeFetchBytes, isPublicHttpsUrl } from "./url-safety.ts";
 import { parseRobotsTxt, isAllowedByRobots, type RobotsRules } from "./robots.ts";
-import { USER_AGENT } from "./crawler.ts";
+import { USER_AGENT, detectChallengePage } from "./crawler.ts";
+import { extractPage } from "./html-extract.ts";
+import { looksLikeBlockPage } from "./research-text.ts";
 import { expansionQueries, parseAutocomplete, buildKeywordUniverse } from "./keywords.ts";
 import { extractPricing, findPricingLinks, parseWaybackCdx, pickEvenly, type PricePlan } from "./pricing.ts";
 import { decodeSitemapBytes, parseSitemapEntries, MAX_SITEMAP_URLS, type SitemapEntry } from "./site-changes.ts";
@@ -80,6 +82,41 @@ async function robotsFor(origin: string): Promise<RobotsRules> {
 async function allowed(url: string): Promise<boolean> {
   const u = new URL(url);
   return isAllowedByRobots(u.pathname + u.search, await robotsFor(u.origin));
+}
+
+export type ReadablePage =
+  | { ok: true; url: string; title: string; text: string; published: string }
+  | { ok: false; url: string; reason: string };
+
+/**
+ * Read one public page for a chat answer: robots.txt respected, https and public hosts only
+ * (safeFetch), challenge and "fake success" pages reported as not read. Never retried and
+ * never routed around a block.
+ */
+export async function fetchReadablePage(url: string, timeoutMs = 8_000): Promise<ReadablePage> {
+  if (!isPublicHttpsUrl(url)) return { ok: false, url, reason: "not a public https URL" };
+  try {
+    if (!(await allowed(url))) return { ok: false, url, reason: "robots.txt disallows it" };
+    await throttle(new URL(url).host);
+    const res = await safeFetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+      timeoutMs,
+      maxBytes: 2 * 1024 * 1024,
+    });
+    if (detectChallengePage(res.status, res.body, res.headers)) return { ok: false, url, reason: `blocked (HTTP ${res.status} challenge page)` };
+    if (res.status >= 400) return { ok: false, url, reason: `HTTP ${res.status}` };
+    const type = res.headers.get("content-type") ?? "";
+    if (type && !/html|xml|text\/plain/i.test(type)) return { ok: false, url, reason: `not a web page (${type.split(";")[0]})` };
+    const page = extractPage(res.url, res.body);
+    const text = page.main_text;
+    if (looksLikeBlockPage(page.title, text)) return { ok: false, url, reason: "blocked (login or bot-check page)" };
+    if (text.length < 200) return { ok: false, url, reason: "page has almost no readable text (needs JavaScript or a login)" };
+    const published =
+      page.json_ld.map((j) => (j as Record<string, unknown>).datePublished ?? (j as Record<string, unknown>).dateModified).find((d) => typeof d === "string") ?? "";
+    return { ok: true, url: res.url, title: page.title, text, published: String(published) };
+  } catch (err) {
+    return { ok: false, url, reason: err instanceof Error ? err.message.slice(0, 120) : "fetch failed" };
+  }
 }
 
 // ---------- expand_keywords ----------
@@ -297,6 +334,16 @@ export async function collectSitemap(domainInput: string, opts: { maxUrls?: numb
 
 // ---------- monitor_news_and_mentions ----------
 
+/** Google News RSS for the last `days` days, newest first. Throws on HTTP errors. */
+export async function fetchGoogleNews(query: string, days: number, timeoutMs = 15_000): Promise<Article[]> {
+  const res = await fetchPublic(
+    `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:${days}d`)}&hl=en-US&gl=US&ceid=US:en`,
+    { timeoutMs },
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return parseGoogleNewsRss(await res.text()).sort((a, b) => (b.published_at || "").localeCompare(a.published_at || ""));
+}
+
 export type NewsCollection = { query: string; days: number; articles: Article[]; gdelt_timeline: Array<{ date: string; value: number }>; counts: Record<string, number>; errors: string[] };
 
 export async function collectNews(query: string, days: number): Promise<NewsCollection> {
@@ -304,9 +351,7 @@ export async function collectNews(query: string, days: number): Promise<NewsColl
   const articles: Article[] = [];
   const counts: Record<string, number> = { google_news: 0, gdelt: 0 };
   try {
-    const res = await fetchPublic(`https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:${days}d`)}&hl=en-US&gl=US&ceid=US:en`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const list = parseGoogleNewsRss(await res.text());
+    const list = await fetchGoogleNews(query, days);
     counts.google_news = list.length;
     articles.push(...list);
   } catch (err) {
@@ -347,7 +392,7 @@ export async function collectCommunity(query: string, days: number, opts: { hnPa
   for (let page = 0; page < (opts.hnPages ?? 2); page++) {
     try {
       const body = (await fetchPublicJson(
-        `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(hnQuery)}&advancedSyntax=true&tags=(story,comment)&numericFilters=created_at_i>${since}&hitsPerPage=100&page=${page}`,
+        `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(hnQuery)}&advancedSyntax=true&typoTolerance=false&tags=(story,comment)&numericFilters=created_at_i>${since}&hitsPerPage=100&page=${page}`,
       )) as { nbPages?: number };
       posts.push(...parseHnHits(body));
       if ((body.nbPages ?? 0) <= page + 1) break;

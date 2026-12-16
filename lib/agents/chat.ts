@@ -47,8 +47,13 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
         botSkill(botId) ? `Your skill file:\n${botSkill(botId)}` : "",
         "Answer the founder concisely, grounded in facts and your marketing role.",
         "When the context below has a [LIVE WEB SEARCH] or [CRAWLED PAGE] block, that search or crawl has already been run for this message. " +
-          "Answer the question directly from it: quote what the results say, cite their URLs, give dates when a snippet shows one, and say that search snippets can lag the live site. " +
-          "If the results don't contain the answer, say so plainly and say what they do show. Never send the founder to Delegate mode just to search, and never reply with a tool call.",
+          "Answer the question directly from it: lead with the best answer the results give, quoting the relevant snippet or page text word for word and citing its URL. " +
+          "When no result answers it exactly, still give the closest match first (for example the newest post text visible on a profile page, or the price on a pricing page), " +
+          "then one short line on how sure that is: whether it has a date, and that undated snippets can be pinned or older content because search engines cache pages. " +
+          "Trust sources in this order: [PAGE READ JUST NOW] text (live), then [RECENT NEWS] items (dated), then search snippets marked with a published date, then undated snippets. " +
+          "For \"latest\" questions compare dates against [TODAY] and say how old the newest item is. Use [RECENT NEWS] to report what someone recently said or announced, naming the outlet and date. " +
+          "Snippets marked login-walled (X, LinkedIn, Instagram and similar) are cached copies: quote them as the post visible in search, not as confirmed newest. " +
+          "Only say the results contain nothing useful when no result is about the question at all. Never send the founder to Delegate mode just to search, and never reply with a tool call.",
         "You cannot run your other tools or save anything from chat. Only when the founder wants work done or saved (a competitor analysis, crawl, report, deliverable), " +
           "say which tool you would run and ask them to send it in Delegate mode. Never claim you have started or finished work you have not.",
       ]

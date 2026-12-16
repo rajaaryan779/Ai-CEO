@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parseHTML } from "linkedom";
 import { claudeBinary } from "../agents/claude-cli.ts";
+import { cacheKeyFor } from "./research-text.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -15,6 +16,8 @@ export type WebSearchResult = {
   url: string;
   snippet: string;
   engine: string;
+  /** ISO date the engine says the page was published, when it gives one. */
+  published?: string;
 };
 
 export type WebSearchResponse = {
@@ -95,13 +98,16 @@ async function searchSearXng(query: string, limit: number, errors: string[]): Pr
     u.searchParams.set("q", query);
     u.searchParams.set("format", "json");
     const data = (await fetchJsonWithTimeout(u.toString(), {}, 10_000)) as {
-      results?: Array<{ title?: string; url?: string; content?: string; engine?: string }>;
+      results?: Array<{ title?: string; url?: string; content?: string; engine?: string; publishedDate?: string | null }>;
     };
     return (data.results ?? []).slice(0, limit).map((x) => ({
       title: String(x.title ?? ""),
       url: String(x.url ?? ""),
       snippet: String(x.content ?? ""),
       engine: `searxng:${x.engine ?? "meta"}`,
+      ...(x.publishedDate && !Number.isNaN(Date.parse(x.publishedDate))
+        ? { published: new Date(x.publishedDate).toISOString() }
+        : {}),
     }));
   } catch (err) {
     errors.push(`searxng: ${err instanceof Error ? err.message : String(err)}`);
@@ -400,7 +406,39 @@ async function searchPublicFallback(query: string, limit: number, errors: string
 // allowLlmSearch: let the Claude CLI's WebSearch answer when no keyed or keyless
 // engine did. It is a real paid model call (cost_usd), and slow, so only
 // callers that log the cost turn it on; interactive chat leaves it off.
+// Successful searches are reused for 20 minutes, and identical searches running at the
+// same time share one request (Hermes web_result_cache). Empty results are not cached,
+// so a later call can still find something.
+const SEARCH_CACHE_MS = 20 * 60_000;
+const searchCache = new Map<string, { at: number; value: WebSearchResponse }>();
+const searchInFlight = new Map<string, Promise<WebSearchResponse>>();
+
 export async function webSearch(opts: { query: string; maxResults?: number; allowLlmSearch?: boolean }): Promise<WebSearchResponse> {
+  const limit = Math.min(20, Math.max(1, opts.maxResults ?? 8));
+  const key = `${opts.allowLlmSearch ? "llm" : "std"}|${cacheKeyFor(opts.query, limit)}`;
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < SEARCH_CACHE_MS) {
+    return { ...hit.value, results: hit.value.results.slice(0, limit), cost_usd: 0, provider: `${hit.value.provider} (cached)` };
+  }
+  const running = searchInFlight.get(key);
+  if (running) return running.then((r) => ({ ...r, results: r.results.slice(0, limit), cost_usd: 0 }));
+  // Fetch the whole bucket so smaller limits in the same bucket can reuse it.
+  const bucket = limit <= 5 ? 5 : limit <= 10 ? 10 : 20;
+  const job = runWebSearch({ ...opts, maxResults: bucket })
+    .then((res) => {
+      if (res.results.length > 0) {
+        searchCache.set(key, { at: Date.now(), value: res });
+        if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value!);
+      }
+      return res;
+    })
+    .finally(() => searchInFlight.delete(key));
+  searchInFlight.set(key, job);
+  const res = await job;
+  return { ...res, results: res.results.slice(0, limit) };
+}
+
+async function runWebSearch(opts: { query: string; maxResults?: number; allowLlmSearch?: boolean }): Promise<WebSearchResponse> {
   const limit = Math.min(20, Math.max(1, opts.maxResults ?? 8));
   const errors: string[] = [];
   const cost = { usd: 0 };

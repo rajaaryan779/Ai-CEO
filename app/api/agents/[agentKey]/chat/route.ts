@@ -17,7 +17,7 @@ import {
   shouldRotateSession,
 } from "@/lib/agents/session";
 import { planForObjective } from "@/lib/agents/ceo";
-import { webSearch } from "@/lib/intelligence/web-search";
+import { researchForChat } from "@/lib/intelligence/chat-research";
 import { crawlWebsite } from "@/lib/intelligence/crawler";
 import { listDeliverables } from "@/lib/intelligence/deliverables";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
@@ -80,7 +80,8 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
       .select("id, role, content, task_id, priority, metadata, created_at")
       .eq("business_id", business.id)
       .eq("agent_key", resolved.agentKey)
-      .order("created_at", { ascending: true })
+      // Newest 60, put back in time order below.
+      .order("created_at", { ascending: false })
       .limit(60),
     resolved.botId
       ? supabase
@@ -116,7 +117,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
 
   return NextResponse.json({
     agent: resolved,
-    messages: missingTable ? getLocalMessages(business.id, resolved.agentKey) : (messagesRes.data ?? []),
+    messages: missingTable ? getLocalMessages(business.id, resolved.agentKey) : [...(messagesRes.data ?? [])].reverse(),
     tasks: tasksRes.data ?? [],
     activeSession: {
       id: activeSession.id,
@@ -397,34 +398,27 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       ) ||
         textOnly.split(/\s+/).filter(Boolean).length >= 3);
 
+    // Crawl any URLs in the message and research the question at the same time.
+    const [crawls, research] = await Promise.all([
+      Promise.all(urlsInMsg.map((u) => crawlWebsite({ url: u, maxPages: 3, maxDepth: 1 }).catch(() => null))),
+      wantsSearch ? researchForChat(message, { skipUrls: urlsInMsg }).catch(() => null) : Promise.resolve(null),
+    ]);
     const blocks: string[] = [];
-    if (urlsInMsg.length > 0) {
-      const crawls = await Promise.all(
-        urlsInMsg.map((u) => crawlWebsite({ url: u, maxPages: 3, maxDepth: 1 }).catch(() => null)),
-      );
-      for (const c of crawls) {
-        if (!c) continue;
-        for (const p of c.pages) {
-          blocks.push(
-            p.status === "ok"
-              ? `[CRAWLED PAGE: ${p.url}]\nTitle: ${p.title}\nHeadings: ${(p.headings ?? []).join(" | ")}\nExcerpt: ${(p.text_excerpt ?? "").slice(0, 1200)}`
-              : `[CRAWL STATUS: ${p.url}] -> ${p.status} (${p.error ?? ""})`,
-          );
-        }
+    for (const c of crawls) {
+      if (!c) continue;
+      for (const p of c.pages) {
+        blocks.push(
+          p.status === "ok"
+            ? `[CRAWLED PAGE: ${p.url}]\nTitle: ${p.title}\nHeadings: ${(p.headings ?? []).join(" | ")}\nExcerpt: ${(p.text_excerpt ?? "").slice(0, 1200)}`
+            : `[CRAWL STATUS: ${p.url}] -> ${p.status} (${p.error ?? ""})`,
+        );
       }
     }
     if (wantsSearch) {
-      const searchRes = await webSearch({ query: message.slice(0, 220), maxResults: 5 }).catch(() => null);
-      if (searchRes && searchRes.results.length > 0) {
-        blocks.push(
-          `[LIVE WEB SEARCH (${searchRes.provider}) — already run just now for the founder's message; answer from these results and cite the URLs]\n` +
-            searchRes.results.map((r) => `- ${r.title} (${r.url}): ${r.snippet}`).join("\n"),
-        );
-      } else {
-        blocks.push(
-          "[LIVE WEB SEARCH — already run just now for the founder's message, but it returned no results. Say so; do not invent an answer.]",
-        );
-      }
+      blocks.push(
+        research?.context ??
+          "[LIVE WEB SEARCH — already run just now for the founder's message, but it failed. Say so; do not invent an answer.]",
+      );
     }
     if (blocks.length > 0) {
       liveResearchContext = blocks.join("\n\n");
@@ -448,8 +442,10 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   }
 
   const memoryBlock = formatCompactedMemory(activeSession.compacted_summary);
-  const dynamicContext =
-    [memoryBlock, liveResearchContext, ...assetBlocks].filter(Boolean).join("\n\n") || undefined;
+  // Today's date sits in the per-message context (not the cached system prompt) so "latest" and
+  // "this week" are judged against the real date.
+  const todayLine = `[TODAY] ${new Date().toUTCString().slice(0, 16)} (UTC)`;
+  const dynamicContext = [todayLine, memoryBlock, liveResearchContext, ...assetBlocks].filter(Boolean).join("\n\n");
   const promptPayload: PromptPayload = {
     staticSystem,
     dynamicContext,

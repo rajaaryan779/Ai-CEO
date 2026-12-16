@@ -50,16 +50,28 @@ async function logLlmCost(businessId: string, taskId: string, costUsd: number, p
   });
 }
 
-// Grounded write-up from the Intelligence Bot's model; null when no model is reachable.
-async function synthesize(businessId: string, taskId: string, purpose: string, system: string, evidence: string): Promise<string | null> {
+// Long write-ups over a lot of evidence take longer than a chat reply: give the model at least this long.
+const SYNTHESIS_TIMEOUT_SEC = 300;
+
+// Grounded write-up from the Intelligence Bot's model. text is null when the model failed;
+// error then says why (timeout, auth, empty reply), so the tool's summary can report it.
+async function synthesize(
+  businessId: string,
+  taskId: string,
+  purpose: string,
+  system: string,
+  evidence: string,
+): Promise<{ text: string | null; error?: string }> {
   try {
-    const modelCfg = await resolveAgentModelConfig(businessId, `marketing:${BOT_ID}`);
+    const resolved = await resolveAgentModelConfig(businessId, `marketing:${BOT_ID}`);
+    const modelCfg = { ...resolved, timeoutSec: Math.max(resolved.timeoutSec, SYNTHESIS_TIMEOUT_SEC) };
     const text = await generateTextForAgent(modelCfg, system, evidence, (costUsd, usage) =>
       logLlmCost(businessId, taskId, costUsd, purpose, usage as unknown as Record<string, unknown>),
     );
-    return text.trim() || null;
-  } catch {
-    return null;
+    return text.trim() ? { text: text.trim() } : { text: null, error: "the model returned an empty reply" };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { text: null, error: /abort|timeout|timed out/i.test(msg) ? `the model timed out (${msg.slice(0, 80)})` : msg.slice(0, 160) };
   }
 }
 
@@ -313,7 +325,7 @@ export const intelligenceTools = {
     }
 
     let markdown = competitorReportMarkdown(analysis, ownName);
-    const read = await synthesize(
+    const { text: read } = await synthesize(
       businessId,
       taskId,
       "competitor_analysis",
@@ -574,12 +586,13 @@ export const intelligenceTools = {
       throw new Error(`deep_research found no evidence for "${topic}" (${searchBatches.flatMap((b) => b.errors).join("; ") || "no search provider configured"})`);
     }
 
-    const synthesized = await synthesize(
+    const { text: synthesized, error: synthError } = await synthesize(
       businessId,
       taskId,
       "deep_research",
       "You are the Intelligence Bot (Market & Product Analyst). Produce a structured, executive-ready market analysis in Markdown based ONLY on the provided search and crawl evidence, citing source URLs inline. Sections: Executive Summary, Market Landscape, Competitor Positioning & Messaging, Customer Pain Points, SEO & Content Patterns, Market Gaps & Opportunities, Recommended Actions. Never invent numbers or facts not in the evidence.",
-      rawEvidence.slice(0, 24_000),
+      // About 12k characters: a full 24k prompt timed out on slower models with no write-up at all.
+      rawEvidence.slice(0, 12_000),
     );
     const markdown = synthesized ? `# Deep Research: ${topic}\n\n${synthesized}\n\n---\n\n## Evidence\n\n${rawEvidence}` : `# Deep Research: ${topic}\n\n${rawEvidence}`;
 
@@ -593,7 +606,7 @@ export const intelligenceTools = {
 
     return {
       status: "ok",
-      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawls.length} sites crawled${synthesized ? "" : ", raw evidence only: no model reachable"}, ${files.length} files saved)`,
+      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawls.length} sites crawled${synthesized ? "" : `, raw evidence only: write-up failed because ${synthError ?? "no model is reachable"}`}, ${files.length} files saved)`,
       data: { topic, document_id: doc.id, search_count: allResults.length, crawled_urls: crawlTargets, files },
     };
   },

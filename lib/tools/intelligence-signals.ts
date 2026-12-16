@@ -277,7 +277,8 @@ export const intelligenceSignalTools = {
       try {
         const s = await collectSitemap(d, { maxUrls: 20_000 });
         if (s.entries.length) compData.push({ domain: d, entries: s.entries, urls: s.entries.length });
-        else errors.push(`${d}: no sitemap URLs found`);
+        // Say why (robots.txt or sitemap 403, timeout...) instead of only "none found".
+        else errors.push(`${d}: no sitemap URLs found${s.errors.length ? ` (${s.errors.slice(0, 3).join("; ")})` : ""}`);
       } catch (err) {
         errors.push(`${d}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -301,7 +302,9 @@ export const intelligenceSignalTools = {
     const doc = await saveSignalReport(businessId, { title: `Content gap: ${ours}`, body: md, kind: "playbook" });
     return {
       status: "ok",
-      summary: `${gaps.length} topic gap(s) for ${ours} vs ${compData.length} competitor sitemap(s)${gaps.length ? `; top: ${gaps.slice(0, 5).map((g) => `${g.term} (${g.competitors.length})`).join(", ")}` : ""}`,
+      summary: `${gaps.length} topic gap(s) for ${ours} vs ${compData.length} competitor sitemap(s)${
+        effectiveMin < minCompetitors ? ` (only ${compData.length} of ${comps.slice(0, 8).length} competitor sitemaps readable, so gaps come from ${compData.length === 1 ? "a single site" : "fewer sites"} than the ${minCompetitors} asked)` : ""
+      }${gaps.length ? `; top: ${gaps.slice(0, 5).map((g) => `${g.term} (${g.competitors.length})`).join(", ")}` : ""}${errors.length ? `; ${errors.length} limitation(s) noted` : ""}`,
       data: { our_domain: ours, our_urls: own.entries.length, competitors: compData.map((c) => ({ domain: c.domain, urls: c.urls })), gaps, errors, ...doc },
     };
   },

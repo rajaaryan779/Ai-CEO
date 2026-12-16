@@ -70,6 +70,19 @@ All seven are keyless by default, store a snapshot in `intel_snapshots` (kind + 
 
 `supabase/migrations/20261214010000_intel_signals.sql` creates `intel_snapshots (id, business_id, kind, subject, data jsonb, content_hash, captured_at)` with an index on `(business_id, kind, subject, captured_at desc)`. Apply it by hand. Until it is applied, the signal tools fail with a message that names the migration.
 
+## Chat mode research
+
+Chat cannot run tools, but before the model answers an Intelligence Bot chat message the route runs a bounded research step (`lib/intelligence/chat-research.ts`, about 14 s budget):
+
+- `web_search` for the question (skipped only for small talk). Results keep the engine's published date when it gives one and are flagged when they come from login-walled sites (X, LinkedIn, Instagram, Facebook, TikTok, Threads), whose snippets are cached copies.
+- For questions about something current (`wantsRecency` in `lib/intelligence/research-text.ts`), Google News RSS for the last 7 days, newest first.
+- Search, then read: the top 2 non-login-walled result pages are fetched with `fetchReadablePage` (robots.txt respected, `safeFetch`, challenge and "fake success" pages reported as not read) and cut to about 2,500 characters, keeping the head and tail.
+- `[TODAY]` goes into the per-message context so recency is judged against the real date.
+
+The chat prompt (`lib/agents/chat.ts`) tells the model to lead with the closest match, quote and cite it, say how sure it is, and rank sources: page read just now, then dated news, then dated snippets, then undated snippets. Canned "can't run tools from chat" replies are dropped from the history sent to the model.
+
+`webSearch` caches successful results for 20 minutes per normalised query and shares in-flight identical searches. The design follows Hermes' web tools (search then extract, head and tail truncation, block-page detection, result cache).
+
 ## Limits, terms of use and honesty rules
 
 - **Safety:** every fetch of an arbitrary site goes through `safeFetch`/`safeFetchBytes` (`lib/intelligence/url-safety.ts`). That means https only, public DNS only, and every redirect re-checked. Fixed public APIs (DuckDuckGo autocomplete, Google News, GDELT, HN Algolia, Reddit OAuth, ATS APIs, Wayback) use plain fetch with a timeout and the bot's User-Agent (`AiCEO-IntelligenceBot/1.1`, the crawler's `USER_AGENT`). The one exception is the keyless HTML search fallback in `web_search` (DuckDuckGo HTML, Mojeek, Brave), which sends a browser User-Agent; set `DISABLE_KEYLESS_SEARCH=1` to turn it off. The bot never works around blocks, CAPTCHAs or rate limits: a search engine that answers with a challenge or non-200 is put on a 15-minute cooldown, and a 429 or an unreachable API is reported under Limitations.
@@ -88,5 +101,6 @@ All seven are keyless by default, store a snapshot in `intel_snapshots` (kind + 
 node lib/intelligence/signals.check.mjs     # parsers and scorers for the signal tools
 node lib/intelligence/research.check.mjs    # crawler, robots, extraction, search parsers
 node lib/intelligence/competitor.check.mjs  # competitor analysis scoring
+node lib/intelligence/research-text.check.mjs  # chat research helpers (recency, truncation, block pages)
 npx tsc --noEmit && npm run lint
 ```

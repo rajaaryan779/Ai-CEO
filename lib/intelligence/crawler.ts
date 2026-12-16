@@ -118,9 +118,10 @@ async function discoverSitemapPages(origin: string, declared: string[], limit: n
     : new Set(["/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml", "/sitemap-index.xml"].map((p) => `${origin}${p}`));
   const queue = declared.length ? [...declared] : [...fallbacks];
   const checked: string[] = [];
-  const pages: string[] = [];
+  // A Set: the same page is often listed in several sitemaps (index, robots.txt, per-type).
+  const pages = new Set<string>();
   const seen = new Set<string>();
-  while (queue.length && checked.length < 6 && pages.length < limit * 20) {
+  while (queue.length && checked.length < 6 && pages.size < limit * 20) {
     const next = queue.shift()!;
     let sm: string;
     try {
@@ -139,7 +140,7 @@ async function discoverSitemapPages(origin: string, declared: string[], limit: n
       // WordPress-style indexes: pages before posts, taxonomies last.
       const rank = (u: string) => (/page/i.test(u) ? 0 : /tag|author|categor/i.test(u) ? 3 : /post/i.test(u) ? 2 : 1);
       queue.push(...parsed.sitemaps.sort((a, b) => rank(a) - rank(b)));
-      pages.push(...parsed.pages);
+      for (const p of parsed.pages) pages.add(p);
       if (fallbacks.has(sm) && parsed.pages.length + parsed.sitemaps.length > 0) {
         for (let i = queue.length - 1; i >= 0; i--) if (fallbacks.has(queue[i])) queue.splice(i, 1);
       }
@@ -147,7 +148,7 @@ async function discoverSitemapPages(origin: string, declared: string[], limit: n
       // unreachable sitemap: try the next one
     }
   }
-  return { checked, pages };
+  return { checked, pages: [...pages] };
 }
 
 async function crawlOne(url: string): Promise<{ page: CrawledPage; links: string[]; finalUrl: string }> {
