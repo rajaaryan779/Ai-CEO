@@ -1,4 +1,6 @@
 import { marketingTools } from "@/lib/tools/marketing";
+import { intelligenceTools } from "@/lib/tools/intelligence";
+import { intelligenceSignalTools } from "@/lib/tools/intelligence-signals";
 import { salesTools } from "@/lib/tools/sales";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
@@ -67,6 +69,82 @@ export const REGISTRY = {
         params: "{content_id}, the id of an approved draft saved by draft_seo_article",
         run: marketingTools.publish_article,
         public: true,
+      },
+      ingest_product_surface: {
+        params: "{url?, summary, title?} to index product facts into hybrid knowledge chunks",
+        run: intelligenceTools.ingest_product_surface,
+      },
+      analyze_competitors: {
+        params:
+          "{keyword?, competitors?: [{name?, url}], own_url?, max_competitors? (1-5), max_pages_per_site? (1-8)} for a full competitor analysis: discovers direct competitors for the keyword from live search (skipping directories, marketplaces and media), crawls each site and the company's own site, and reports a feature matrix, gaps, SERP page-type consensus, on-page SEO and content quality, saved as a document and downloadable report. Give a buying keyword (e.g. 'uber clone app development') and/or known competitor URLs",
+        run: intelligenceTools.analyze_competitors,
+      },
+      monitor_competitors: {
+        params: "{} to re-check every tracked competitor, or {name, domain, url?, summary?} for one; reports what changed (headings added/removed) since the last snapshot",
+        run: intelligenceTools.monitor_competitors,
+      },
+      mine_market_reviews: {
+        params: "{competitor_name, themes?: string[]} to collect public review evidence (G2, Capterra, Trustpilot, Clutch) for a competitor and log buyer switch-signal themes",
+        run: intelligenceTools.mine_market_reviews,
+      },
+      synthesize_market_gaps: {
+        params: "{} to draft gaps from the saved research, or {gaps: [{job_statement, segment, importance (1-10), satisfaction (1-10), search_keyword?}]}; ranked by ODI score",
+        run: intelligenceTools.synthesize_market_gaps,
+      },
+      propose_messaging_house: {
+        params: "{} to draft it from the top market gaps and saved research, or {title, body, claims?: [{claim_text, metric_value?, source_ref}]}",
+        run: intelligenceTools.propose_messaging_house,
+      },
+      define_kpi_tree: {
+        params: "{nodes: [{name, metric, driver_type, target_value?}]} where driver_type is north_star, breadth, depth, frequency or quality",
+        run: intelligenceTools.define_kpi_tree,
+      },
+      web_search: {
+        params: "{query, max_results?} for live multi-engine web search (returns titles, URLs and snippets)",
+        run: intelligenceTools.web_search,
+      },
+      crawl_website: {
+        params: "{url, max_pages? (1-25), max_depth? (0-3)} to crawl a public site (robots.txt and sitemap aware) and save page titles, headings, main content, CTAs, page types and tech stack",
+        run: intelligenceTools.crawl_website,
+      },
+      deep_research: {
+        params: "{topic, competitor_urls?: string[]} for multi-query search + crawl synthesis",
+        run: intelligenceTools.deep_research,
+      },
+      expand_keywords: {
+        params:
+          "{seed, max? (20-500)} to build a keyword universe from a seed phrase (e.g. 'uber clone app'): free autocomplete (seed, question/comparison/price modifiers, seed + a..z) plus search suggestions, deduped, each tagged question, comparison, commercial, informational or local and clustered by head term. No search volumes",
+        run: intelligenceSignalTools.expand_keywords,
+      },
+      track_competitor_pricing: {
+        params:
+          "{url or domain, name?, history?: true} to find a competitor's pricing page and extract plan prices (JSON-LD, microdata, or visible text), diffed against the last check (new/removed plans, % price changes); history: true also reads up to 6 Wayback Machine captures. Says so when prices are rendered by JavaScript",
+        run: intelligenceSignalTools.track_competitor_pricing,
+      },
+      detect_site_changes: {
+        params:
+          "{domain?} or {domains?: string[]}, default every tracked competitor, to diff each site's XML sitemap since the last check: new, removed and updated (lastmod) URLs grouped by section (/blog, /pricing, ...)",
+        run: intelligenceSignalTools.detect_site_changes,
+      },
+      content_gap_analysis: {
+        params:
+          "{our_domain, competitor_domains?: string[], min_competitors? (default 2)} to list topics (words/phrases from URL slugs) that at least 2 competitor sitemaps cover and the company's sitemap does not; competitors default to the tracked ones",
+        run: intelligenceSignalTools.content_gap_analysis,
+      },
+      monitor_news_and_mentions: {
+        params:
+          "{query, days? (1-90, default 30)} where query is a brand or competitor name, to collect news mentions from Google News RSS and GDELT, dedupe them, and report daily volume, spike days (z-score vs trailing 7-day mean), top sources and articles new since the last check",
+        run: intelligenceSignalTools.monitor_news_and_mentions,
+      },
+      listen_community: {
+        params:
+          "{query, days? (1-365, default 30)} to find Hacker News stories and comments (and Reddit posts when REDDIT_CLIENT_ID/SECRET are set) mentioning the query, with weekly volume and the top threads by points + comments",
+        run: intelligenceSignalTools.listen_community,
+      },
+      hiring_signals: {
+        params:
+          "{url or domain, name?} or {ats: greenhouse|lever|ashby, token} to read a company's open roles from its public job board: counts by department and location, remote share, AI/sales/enterprise keyword hits, and roles opened/closed since the last check. Says so when no public board is found",
+        run: intelligenceSignalTools.hiring_signals,
       },
     },
   },

@@ -1,0 +1,131 @@
+export const PALETTE = {
+  outline: "#1b110b",
+  bg: "#120f12",
+  woodLight: "#463022",
+  woodMid: "#3b281c",
+  woodDark: "#2e1f16",
+  woodDeep: "#241811",
+  brickA: "#472a26",
+  brickB: "#3d2421",
+  brickDark: "#2f1b19",
+  slateA: "#1f222d",
+  slateB: "#171921",
+  deskTop: "#92572b",
+  deskFront: "#78350f",
+  deskSide: "#5c280b",
+  chair: "#27272a",
+  rugRed: "#7f1d1d",
+  rugGold: "#b45309",
+  rugInner: "#451a03",
+  armchair: "#991b1b",
+  armchairLight: "#dc2626",
+  coffeeWood: "#6b3e24",
+  plantDark: "#15803d",
+  plantMid: "#16a34a",
+  plantLight: "#22c55e",
+  pot: "#b45309",
+  lampGlow: "#fbbf24",
+  crtCase: "#d6d3d1",
+  crtShadow: "#78716c",
+  crtScreenOff: "#1c1917",
+  crtScreenOn: "#0f172a",
+  whiteboard: "#e4e4e7",
+} as const;
+
+export type CharacterAppearance = {
+  id: string;
+  shirt: string;
+  shirtShade: string;
+  hair: string;
+  hairHi: string;
+  skin: string;
+  skinShade: string;
+  pants: string;
+  pantsShade: string;
+  accessory?: "glasses" | "beret" | "headset" | "vest" | "pin";
+};
+
+export const CHARACTER_APPEARANCES: Record<string, CharacterAppearance> = {
+  intel: {
+    id: "intel",
+    shirt: "#e11d48",
+    shirtShade: "#9f1239",
+    hair: "#27272a",
+    hairHi: "#52525b",
+    skin: "#fed7aa",
+    skinShade: "#fdba74",
+    pants: "#334155",
+    pantsShade: "#1e293b",
+    accessory: "glasses",
+  },
+  seo: {
+    id: "seo",
+    shirt: "#f97316",
+    shirtShade: "#c2410c",
+    hair: "#451a03",
+    hairHi: "#78350f",
+    skin: "#fde68a",
+    skinShade: "#fcd34d",
+    pants: "#292524",
+    pantsShade: "#1c1917",
+  },
+  creative: {
+    id: "creative",
+    shirt: "#ec4899",
+    shirtShade: "#be185d",
+    hair: "#1e3a8a",
+    hairHi: "#3b82f6",
+    skin: "#fed7aa",
+    skinShade: "#fdba74",
+    pants: "#312e81",
+    pantsShade: "#1e1b4b",
+    accessory: "beret",
+  },
+  scheduler: {
+    id: "scheduler",
+    shirt: "#8b5cf6",
+    shirtShade: "#6d28d9",
+    hair: "#3f3f46",
+    hairHi: "#71717a",
+    skin: "#ffedd5",
+    skinShade: "#fed7aa",
+    pants: "#1e293b",
+    pantsShade: "#0f172a",
+    accessory: "headset",
+  },
+  publisher: {
+    id: "publisher",
+    shirt: "#14b8a6",
+    shirtShade: "#0f766e",
+    hair: "#18181b",
+    hairHi: "#3f3f46",
+    skin: "#fed7aa",
+    skinShade: "#fdba74",
+    pants: "#334155",
+    pantsShade: "#1e293b",
+  },
+  analytics: {
+    id: "analytics",
+    shirt: "#f59e0b",
+    shirtShade: "#b45309",
+    hair: "#292524",
+    hairHi: "#57534e",
+    skin: "#fde68a",
+    skinShade: "#fcd34d",
+    pants: "#18181b",
+    pantsShade: "#09090b",
+    accessory: "vest",
+  },
+  __marketing_head: {
+    id: "__marketing_head",
+    shirt: "#dc2626",
+    shirtShade: "#991b1b",
+    hair: "#52525b",
+    hairHi: "#a1a1aa",
+    skin: "#fed7aa",
+    skinShade: "#fdba74",
+    pants: "#18181b",
+    pantsShade: "#09090b",
+    accessory: "pin",
+  },
+};

@@ -13,6 +13,11 @@ import { Sparkline } from "@/components/sparkline";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { AgentIcon, AgentStatus } from "@/components/agent-chip";
+import { AgentCredentialsCard } from "@/components/agent-credentials-card";
+import { AgentAssetsPanel } from "@/components/agent-assets-panel";
+import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { MARKETING_BOTS } from "@/lib/marketing/bots";
+import { MarketingOffice } from "@/components/marketing-office";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
 import { RunExecutivesButton } from "@/components/run-executives-button";
 import { formatTokens } from "@/lib/agents/usage";
@@ -149,7 +154,24 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
   const mcpTools = (mcpServers ?? [])
     .filter((s) => servesDepartment(s.departments ?? [], id))
     .flatMap((s) => (s.mcp_tools ?? []).map((t) => ({ name: mcpToolName(s.name, t.name), permission: t.permission as string })));
+  const mcpNames = (mcpServers ?? []).filter((s) => servesDepartment(s.departments ?? [], id)).map((s) => s.name as string);
+
+  const [claimsRes, gapsRes, contentRes] =
+    id === "marketing"
+      ? await Promise.all([
+          supabase.from("claims_library").select("id", { count: "exact", head: true }).eq("business_id", business.id),
+          supabase.from("market_gaps").select("id", { count: "exact", head: true }).eq("business_id", business.id).eq("status", "open"),
+          supabase
+            .from("content_items")
+            .select("id, title, kind, channel, status, created_at")
+            .eq("business_id", business.id)
+            .order("created_at", { ascending: false })
+            .limit(8),
+        ])
+      : [{ count: 0 }, { count: 0 }, { data: [] }];
   const MCP_PERMISSION: Record<string, string> = { approval: "needs your approval", allowed: "allowed", blocked: "blocked" };
+
+  const chatName = id === "marketing" ? "Marketing Head" : id === "ceo" ? "AI CEO" : agent.name;
 
   return (
     <div className="flex flex-1 flex-col">
@@ -172,7 +194,21 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
               <p className="text-muted-foreground">{agent.role}</p>
             </div>
             {agent.executive && id !== "ceo" && <RunExecutivesButton />}
-            {id === "marketing" && (
+            <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+          chat={{
+            agentKey: id,
+            agentName: chatName,
+            canDelegateToBots: id === "marketing",
+            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
+          }}
+        />
+
+        {id === "marketing" && (
               <RunExecutivesButton
                 endpoint="/api/marketing/review"
                 label="Run weekly review"
@@ -216,6 +252,37 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           </div>
           <Stat label="Model spend" value={`$${spend.toFixed(2)}`} sub={tokens ? `${formatTokens(tokens)} tokens` : undefined} />
         </dl>
+
+        <AgentCredentialsCard agentKey={id} agentName={chatName} />
+
+        {id !== "ceo" && (
+          <KnowledgeBase
+            scope="agent"
+            agentKey={id}
+            title={`${agent.name} knowledge base`}
+            description="Private to this agent, on top of the company database and its department's database."
+          />
+        )}
+
+        <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+        />
+
+        {id === "marketing" && (
+          <MarketingOffice
+            isWorking={state.running > 0}
+            pendingApprovals={state.awaiting}
+            queuedTasks={state.queued}
+            claimsCount={claimsRes.count ?? 0}
+            gapsCount={gapsRes.count ?? 0}
+            contentItems={(contentRes.data ?? []) as Array<{ id: string; title: string; kind: string; channel: string; status: string; created_at: string }>}
+            mcpNames={mcpNames}
+          />
+        )}
 
         {latest && (
           <Card>
