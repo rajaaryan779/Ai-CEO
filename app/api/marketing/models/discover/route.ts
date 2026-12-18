@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getServiceSupabase } from "@/lib/supabase/admin";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
-import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
-import { getLocalSecret } from "@/lib/agents/local-store";
+import { checkStoredKeyTarget, loadStoredSecret } from "@/lib/agents/stored-secret";
 
 const DiscoverSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -24,39 +22,18 @@ export async function POST(request: Request) {
   let apiKey = parsed.data.api_key ?? "";
   let endpointUrl = parsed.data.endpoint_url ?? "";
 
-  // If no API key was supplied in the request, fall back to the bot's stored secret if bot_id is given
-  if ((!apiKey || (!endpointUrl && parsed.data.provider === "custom")) && parsed.data.bot_id) {
-    try {
-      const business = await getPrimaryBusiness();
-      if (business) {
-        const svc = getServiceSupabase();
-        const { data } = await svc
-          .from("bot_secrets")
-          .select("provider, api_key_secret, endpoint_url")
-          .eq("business_id", business.id)
-          .eq("bot_id", normalizeSecretLookupKey(parsed.data.bot_id))
-          .maybeSingle();
-        if (data) {
-          if (!apiKey && data.api_key_secret) apiKey = String(data.api_key_secret);
-          if (!endpointUrl && data.endpoint_url) endpointUrl = String(data.endpoint_url);
-        }
+  // No key in the request: use the bot's saved key, but only with the provider and
+  // endpoint it was saved with, so a request can't send the saved key elsewhere.
+  if (!apiKey && parsed.data.bot_id) {
+    const business = await getPrimaryBusiness().catch(() => null);
+    const stored = business ? await loadStoredSecret(business.id, parsed.data.bot_id) : null;
+    if (stored) {
+      const target = checkStoredKeyTarget(stored, parsed.data.provider, endpointUrl);
+      if (!target.ok) {
+        return NextResponse.json({ ok: false, error: target.error }, { status: 400 });
       }
-    } catch {
-      // Service role key not configured; continue with local fallback
-    }
-    if (!apiKey || (!endpointUrl && parsed.data.provider === "custom")) {
-      try {
-        const business = await getPrimaryBusiness();
-        if (business) {
-          const local = getLocalSecret(business.id, normalizeSecretLookupKey(parsed.data.bot_id));
-          if (local) {
-            if (!apiKey) apiKey = local.api_key_secret;
-            if (!endpointUrl && local.endpoint_url) endpointUrl = local.endpoint_url;
-          }
-        }
-      } catch {
-        // ignore
-      }
+      apiKey = stored.apiKey;
+      endpointUrl = target.endpointUrl;
     }
   }
 

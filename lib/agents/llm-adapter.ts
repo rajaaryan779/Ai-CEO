@@ -130,7 +130,9 @@ export async function resolveAgentModelConfig(businessId: string, agentKey: stri
     provider,
     modelId: (cfg?.model_id as string | null) ?? localModelId ?? null,
     modelTier: ((cfg?.model_tier as "haiku" | "sonnet" | "opus") ?? "sonnet"),
-    endpointUrl: (cfg?.endpoint_url as string | null) ?? secretEndpoint ?? null,
+    // A saved key only goes to the endpoint it was saved with. marketing_bot_configs can be
+    // written without the key, so its endpoint_url is used only when no key is saved.
+    endpointUrl: apiKey ? secretEndpoint : ((cfg?.endpoint_url as string | null) ?? null),
     apiKey,
     customHeaders: ((cfg?.custom_headers as Record<string, string>) ?? {}),
     systemPromptOverride: (cfg?.system_prompt_override as string | null) ?? null,

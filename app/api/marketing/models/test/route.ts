@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
-import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
+import { patchLocalSecretMeta } from "@/lib/agents/local-store";
+import { checkStoredKeyTarget, loadStoredSecret } from "@/lib/agents/stored-secret";
 
 const TestSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -37,38 +37,18 @@ export async function POST(request: Request) {
   let endpointUrl = parsed.data.endpoint_url ?? "";
   const { provider, model_id: modelId, bot_id: botId } = parsed.data;
 
-  if ((!apiKey || (!endpointUrl && provider === "custom")) && botId) {
-    try {
-      const business = await getPrimaryBusiness();
-      if (business) {
-        const svc = getServiceSupabase();
-        const { data } = await svc
-          .from("bot_secrets")
-          .select("api_key_secret, endpoint_url")
-          .eq("business_id", business.id)
-          .eq("bot_id", normalizeSecretLookupKey(botId))
-          .maybeSingle();
-        if (data) {
-          if (!apiKey && data.api_key_secret) apiKey = String(data.api_key_secret);
-          if (!endpointUrl && data.endpoint_url) endpointUrl = String(data.endpoint_url);
-        }
+  // No key in the request: use the bot's saved key, but only with the provider and
+  // endpoint it was saved with, so a request can't send the saved key elsewhere.
+  if (!apiKey && botId) {
+    const business = await getPrimaryBusiness().catch(() => null);
+    const stored = business ? await loadStoredSecret(business.id, botId) : null;
+    if (stored) {
+      const target = checkStoredKeyTarget(stored, provider, endpointUrl);
+      if (!target.ok) {
+        return NextResponse.json({ ok: false, error: target.error }, { status: 400 });
       }
-    } catch {
-      // ignore if service role is unavailable
-    }
-    if (!apiKey || (!endpointUrl && provider === "custom")) {
-      try {
-        const business = await getPrimaryBusiness();
-        if (business) {
-          const local = getLocalSecret(business.id, normalizeSecretLookupKey(botId));
-          if (local) {
-            if (!apiKey) apiKey = local.api_key_secret;
-            if (!endpointUrl && local.endpoint_url) endpointUrl = local.endpoint_url;
-          }
-        }
-      } catch {
-        // ignore
-      }
+      apiKey = stored.apiKey;
+      endpointUrl = target.endpointUrl;
     }
   }
 
@@ -136,10 +116,7 @@ export async function POST(request: Request) {
     try {
       const business = await getPrimaryBusiness();
       if (business) {
-        patchLocalSecretMeta(business.id, normalizeSecretLookupKey(botId), {
-          model_id: modelId,
-          endpoint_url: endpointUrl || undefined,
-        });
+        patchLocalSecretMeta(business.id, normalizeSecretLookupKey(botId), { model_id: modelId });
       }
     } catch {
       // ignore
