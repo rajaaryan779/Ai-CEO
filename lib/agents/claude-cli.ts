@@ -1,8 +1,34 @@
 import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import type { ZodType } from "zod";
 
 const execFileAsync = promisify(execFile);
+
+let cachedBinary: string | null = null;
+
+// The Claude Code executable. On Windows `claude` is an npm `.cmd` shim, which
+// execFile cannot run without a shell (spawn ENOENT), so resolve the real
+// claude.exe: CLAUDE_BIN, then claude.exe on PATH, then the shim's target.
+export function claudeBinary(): string {
+  if (cachedBinary) return cachedBinary;
+  const fromEnv = process.env.CLAUDE_BIN?.trim();
+  if (fromEnv) return (cachedBinary = fromEnv);
+  if (process.platform !== "win32") return (cachedBinary = "claude");
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    const exe = path.join(dir, "claude.exe");
+    if (existsSync(exe)) return (cachedBinary = exe);
+  }
+  for (const dir of dirs) {
+    const shim = path.join(dir, "claude.cmd");
+    if (!existsSync(shim)) continue;
+    const target = readFileSync(shim, "utf8").match(/"%dp0%\\([^"]+\.exe)"/i)?.[1];
+    if (target && existsSync(path.join(dir, target))) return (cachedBinary = path.join(dir, target));
+  }
+  return (cachedBinary = "claude");
+}
 
 // ponytail: shells out to the Claude Code CLI's headless `-p` mode instead of
 // a provider SDK, so the CEO/Growth agents run on the dev's existing Claude
@@ -41,11 +67,20 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
 }
 
 async function runClaude(prompt: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
-  const { stdout } = await execFileAsync(
-    "claude",
-    ["-p", prompt, "--output-format", "json"],
-    { maxBuffer: 10 * 1024 * 1024 },
-  );
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], { maxBuffer: 10 * 1024 * 1024 }));
+  } catch (err) {
+    // A non-zero exit's message repeats the whole prompt; report the CLI's own error instead.
+    const out = (err as { stdout?: string }).stdout ?? "";
+    let reason = "";
+    try {
+      reason = String(JSON.parse(out).result ?? "");
+    } catch {
+      reason = out.trim().slice(0, 300);
+    }
+    throw new Error(`claude -p failed: ${reason || `exit code ${(err as { code?: unknown }).code ?? "unknown"}`}`);
+  }
 
   const cliResult = JSON.parse(stdout);
   if (cliResult.is_error) {

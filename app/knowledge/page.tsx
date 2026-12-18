@@ -1,43 +1,24 @@
 import { AgentChip } from "@/components/agent-chip";
 import Link from "next/link";
-import { BookOpen, Search, Lightbulb, FilePlus } from "lucide-react";
+import { BookOpen, Lightbulb, FilePlus } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/server";
-import { searchKnowledge } from "@/lib/knowledge/search";
 import { KIND_LABEL, type DocumentKind } from "@/lib/knowledge/kinds";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { DocumentForm, DeleteDocumentButton, DistillLessonsButton } from "@/components/knowledge-forms";
+import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
 
 export const dynamic = "force-dynamic";
-
-// Search matches come back wrapped in « »; turn them into <mark> without rendering stored HTML.
-function Highlighted({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(«[^»]*»)/).map((part, i) =>
-        part.startsWith("«") ? (
-          <mark key={i} className="rounded bg-primary/35 px-0.5 text-foreground">
-            {part.slice(1, -1)}
-          </mark>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
 
 export default async function KnowledgePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; edit?: string }>;
+  searchParams: Promise<{ edit?: string }>;
 }) {
-  const { q = "", edit } = await searchParams;
+  const { edit } = await searchParams;
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")
@@ -47,7 +28,7 @@ export default async function KnowledgePage({
     .maybeSingle();
   if (!business) return <p className="p-10 text-center text-muted-foreground">No business seeded yet.</p>;
 
-  const [{ data: documents }, { data: lessons }, hits] = await Promise.all([
+  const [{ data: documents }, { data: lessons }] = await Promise.all([
     supabase
       .from("documents")
       .select("id, title, kind, body, updated_at")
@@ -58,7 +39,6 @@ export default async function KnowledgePage({
       .select("id, agent, text, confidence, source, created_at")
       .order("created_at", { ascending: false })
       .limit(30),
-    q.trim() ? searchKnowledge(business.id, q, 5) : Promise.resolve([]),
   ]);
 
   const editing = edit ? (documents ?? []).find((d) => d.id === edit) : undefined;
@@ -73,75 +53,38 @@ export default async function KnowledgePage({
         <header className="flex flex-col gap-1">
           <h1 className="text-3xl font-bold">Knowledge</h1>
           <p className="text-sm text-muted-foreground">
-            Documents every agent searches before it plans or acts, and the lessons they&apos;ve learned.{" "}
-            {(documents ?? []).length} document{(documents ?? []).length === 1 ? "" : "s"}.
+            Documents every agent searches before it plans or acts, and the lessons they&apos;ve learned.
           </p>
         </header>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Search className="size-4 text-muted-foreground" aria-hidden />
-              See what agents would find
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <form action="/knowledge" method="get" className="flex gap-2">
-              <Input
-                name="q"
-                defaultValue={q}
-                placeholder="e.g. a customer on an annual plan wants a refund"
-                aria-label="Search the knowledge base"
-              />
-              <Button type="submit" variant="outline">
-                Search
-              </Button>
-            </form>
-            {q.trim() &&
-              (hits.length ? (
-                <ul className="flex flex-col gap-3">
-                  {hits.map((h) => (
-                    <li key={h.id} className="flex flex-col gap-1 text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{h.title}</span>
-                        <Badge variant="secondary">{KIND_LABEL[h.kind as DocumentKind] ?? h.kind}</Badge>
-                      </div>
-                      <p className="text-muted-foreground">
-                        <Highlighted text={h.snippet} />
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">No document matches. Agents would get no extra guidance.</p>
-              ))}
-          </CardContent>
-        </Card>
+        <KnowledgeBase
+          scope="company"
+          title="Company database"
+          description="Upload files or paste notes. They are converted to text, chunked, embedded locally and mapped into a knowledge graph that every agent retrieves from."
+        />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <FilePlus className="size-4 text-muted-foreground" aria-hidden />
-              {editing ? `Edit "${editing.title}"` : "Add a document"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <DocumentForm
-              key={editing?.id ?? "new"}
-              initial={
-                editing
-                  ? { id: editing.id, title: editing.title, kind: editing.kind as DocumentKind, body: editing.body }
-                  : undefined
-              }
-            />
-          </CardContent>
-        </Card>
+        {editing && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FilePlus className="size-4 text-muted-foreground" aria-hidden />
+                Edit &quot;{editing.title}&quot;
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <DocumentForm
+                key={editing.id}
+                initial={{ id: editing.id, title: editing.title, kind: editing.kind as DocumentKind, body: editing.body }}
+              />
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <BookOpen className="size-4 text-muted-foreground" aria-hidden />
-              Documents
+              Written documents
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -180,8 +123,7 @@ export default async function KnowledgePage({
               </Table>
             ) : (
               <p className="text-sm text-muted-foreground">
-                No documents yet. Start with the ones agents need most: refund policy, support how-tos, pricing,
-                brand voice.
+                No written documents. Upload files or paste notes in the company database above.
               </p>
             )}
           </CardContent>
