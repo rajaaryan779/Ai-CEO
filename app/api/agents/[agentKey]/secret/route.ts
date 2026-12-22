@@ -6,6 +6,7 @@ import { resolveAgentChat } from "@/lib/agents/chat";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { deleteLocalSecret, setLocalSecret } from "@/lib/agents/local-store";
+import { endpointUrlError } from "@/lib/marketing/endpoint-guard";
 
 const SecretUpsertSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -42,6 +43,9 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   const lookupId = normalizeSecretLookupKey(resolved.agentKey);
   const api_key_masked = maskApiKey(parsed.data.api_key);
   const endpoint_url = parsed.data.endpoint_url?.trim() || null;
+  // The key is sent to this endpoint on every call, so it must be a public host.
+  const ssrf = endpoint_url ? await endpointUrlError(endpoint_url) : null;
+  if (ssrf) return NextResponse.json({ error: ssrf }, { status: 400 });
   const nowIso = new Date().toISOString();
   let storage: "supabase" | "local" = "supabase";
 

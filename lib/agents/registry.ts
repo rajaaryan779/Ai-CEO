@@ -1,6 +1,7 @@
 import { marketingTools } from "@/lib/tools/marketing";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { intelligenceSignalTools } from "@/lib/tools/intelligence-signals";
+import { seoTools } from "@/lib/tools/seo";
 import { salesTools } from "@/lib/tools/sales";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
@@ -65,6 +66,62 @@ export const REGISTRY = {
         params: "{url, keyword?} where url is an existing page on the company website to improve and keyword is the search it should rank for",
         run: marketingTools.plan_seo_refresh,
       },
+      audit_technical_seo: {
+        params: "{domain?, max_pages? (3-40)} to audit the company site (default) or any domain: titles, descriptions, headings, indexing, canonicals, structured data, thin and duplicate pages, broken links, AI crawler access; returns a 0-100 score and fixes in order",
+        run: seoTools.audit_technical_seo,
+      },
+      check_page_speed: {
+        params: "{url?} for Core Web Vitals of a page (default: the home page) from Google PageSpeed Insights: real-visitor LCP, INP, CLS and the biggest savings",
+        run: seoTools.check_page_speed,
+      },
+      score_ai_readiness: {
+        params: "{url?, urls?: string[], keyword?} to score how ready pages are to be cited (GEO) and quoted (AEO) by AI answers, with what to improve; default: the main pages of the company site",
+        run: seoTools.score_ai_readiness,
+      },
+      search_console_report: {
+        params: "{days? (7-90)} for real Google clicks: pages losing traffic, searches within reach, low click-through and own pages competing. Needs Search Console connected",
+        run: seoTools.search_console_report,
+      },
+      map_keywords: {
+        params: "{keywords?: string[], seed?, max? (2-20)} to check live results for each search and decide per keyword: write a new page, improve, merge or defend. Give keywords, or a seed phrase to expand",
+        run: seoTools.map_keywords,
+      },
+      check_rankings: {
+        params: "{keywords?: string[]} to record the company's position for each search and compare with the last check; without keywords it re-checks the saved list",
+        run: seoTools.check_rankings,
+      },
+      probe_ai_citations: {
+        params: "{queries: string[] (1-5 questions a buyer would ask), ask_claude?: boolean} to test whether AI search would use the company as a source: our own answer engine (no key needed) searches, reads and picks passages, and says per question why we were or were not picked. Also asks Perplexity when its key is set",
+        run: seoTools.probe_ai_citations,
+      },
+      scan_brand_mentions: {
+        params: "{brand?} to check where the company is talked about outside its site (YouTube, Reddit, LinkedIn, Quora, review sites, Wikipedia, Wikidata) and what is missing",
+        run: seoTools.scan_brand_mentions,
+      },
+      check_content_quality: {
+        params: "{url} or {content_id} to find claims without a source, stock phrases, over-long sentences and repeated paragraphs in a page or a saved draft",
+        run: seoTools.check_content_quality,
+      },
+      create_content_brief: {
+        params: "{keyword} to read the top-ranking pages and build a brief: target length, shared topics, questions to answer, internal links. Run it before draft_seo_article, which picks it up",
+        run: seoTools.create_content_brief,
+      },
+      suggest_internal_links: {
+        params: "{url, keyword?} to find our pages that mention the page's topic but do not link to it, with the exact text to link",
+        run: seoTools.suggest_internal_links,
+      },
+      generate_schema: {
+        params: "{url, type?: article|service|page, org_name?} to build JSON-LD for a page from facts on that page only",
+        run: seoTools.generate_schema,
+      },
+      generate_llms_txt: {
+        params: "{domain?} to build an llms.txt from the site's own pages",
+        run: seoTools.generate_llms_txt,
+      },
+      monitor_seo_changes: {
+        params: "{urls?: string[]} to compare key pages with the last check and report lost titles, noindex, canonicals, schema and errors",
+        run: seoTools.monitor_seo_changes,
+      },
       publish_article: {
         params: "{content_id}, the id of an approved draft saved by draft_seo_article",
         run: marketingTools.publish_article,
@@ -76,7 +133,7 @@ export const REGISTRY = {
       },
       analyze_competitors: {
         params:
-          "{keyword?, competitors?: [{name?, url}], own_url?, max_competitors? (1-5), max_pages_per_site? (1-8)} for a full competitor analysis: discovers direct competitors for the keyword from live search (skipping directories, marketplaces and media), crawls each site and the company's own site, and reports a feature matrix, gaps, SERP page-type consensus, on-page SEO and content quality, saved as a document and downloadable report. Give a buying keyword (e.g. 'uber clone app development') and/or known competitor URLs",
+          "{keyword?, competitors?: [{name?, url}], own_url?, max_competitors? (1-5), max_pages_per_site? (1-8), format?: word|html|json} for a full competitor analysis (saved as Markdown; give format only when the task names another one): discovers direct competitors for the keyword from live search (skipping directories, marketplaces and media), crawls each site and the company's own site, and reports a feature matrix, gaps, SERP page-type consensus, on-page SEO and content quality, saved as a document and downloadable report. Give a buying keyword (e.g. 'uber clone app development') and/or known competitor URLs",
         run: intelligenceTools.analyze_competitors,
       },
       monitor_competitors: {
@@ -108,7 +165,7 @@ export const REGISTRY = {
         run: intelligenceTools.crawl_website,
       },
       deep_research: {
-        params: "{topic, competitor_urls?: string[]} for multi-query search + crawl synthesis",
+        params: "{topic, competitor_urls?: string[], format?: word|html|json} for multi-query search + crawl synthesis. The report is saved as Markdown; give format only when the task names another one",
         run: intelligenceTools.deep_research,
       },
       expand_keywords: {

@@ -26,7 +26,8 @@ function place(): Omit<Placed, "work" | "state">[] {
   const execAngles = [205, 335, 90];
   const inner = execs.map((a, i) => {
     const r = (execAngles[i] * Math.PI) / 180;
-    return { ...a, x: CEO.x + 165 * Math.cos(r), y: CEO.y + 95 * Math.sin(r) };
+    // Straight below, it must also clear the CEO's own label.
+    return { ...a, x: CEO.x + 165 * Math.cos(r), y: CEO.y + (execAngles[i] === 90 ? 195 : 95) * Math.sin(r) };
   });
   // Departments orbit the CEO, leaving a gap at the top for the founder.
   const start = -55;

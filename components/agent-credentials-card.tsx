@@ -92,7 +92,10 @@ export function AgentCredentialsCard({ agentKey, agentName }: { agentKey: string
       };
       if (Array.isArray(json.models)) {
         setModels(json.models);
-        if (!modelId && json.models.length > 0) setModelId(json.models[0].id);
+        // Suggest the first model only when none is chosen yet; never replace a saved one
+        // (the closure's modelId can be stale, so decide inside the updater).
+        const first = json.models[0]?.id;
+        if (first) setModelId((current) => current || first);
       }
       setDiscoverSource(json.source ?? null);
     } finally {
@@ -256,13 +259,14 @@ export function AgentCredentialsCard({ agentKey, agentName }: { agentKey: string
               </button>
             </div>
             <select
-              value={models.some((m) => m.id === modelId) ? modelId : ""}
+              value={modelId}
               onChange={(e) => {
                 if (e.target.value) setModelId(e.target.value);
               }}
               className="rounded-lg border border-border bg-background px-3 py-1.5 font-mono text-xs outline-none focus:border-primary"
             >
               <option value="">{models.length > 0 ? "Select fetched model..." : "Enter key to fetch models"}</option>
+              {modelId && !models.some((m) => m.id === modelId) && <option value={modelId}>{modelId} (saved)</option>}
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label !== m.id ? `${m.label} (${m.id})` : m.id}

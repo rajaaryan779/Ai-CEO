@@ -105,6 +105,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         .select("score, created_at, tasks!inner(agent, objectives!inner(business_id))")
         .eq("tasks.agent", id)
         .eq("tasks.objectives.business_id", business.id)
+        .or("expected_effect->>kind.is.null,expected_effect->>kind.neq.tool_run") // accuracy = predictions only, not pass/fail tool runs
         .order("created_at", { ascending: true }),
       supabase
         .from("events")
@@ -194,21 +195,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
               <p className="text-muted-foreground">{agent.role}</p>
             </div>
             {agent.executive && id !== "ceo" && <RunExecutivesButton />}
-            <AgentAssetsPanel
-          mode="both"
-          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
-          fixedAgentKey={id === "ceo" ? undefined : id}
-          showFilters={id === "ceo" || id === "marketing"}
-          allowAskAgent
-          chat={{
-            agentKey: id,
-            agentName: chatName,
-            canDelegateToBots: id === "marketing",
-            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
-          }}
-        />
-
-        {id === "marketing" && (
+            {id === "marketing" && (
               <RunExecutivesButton
                 endpoint="/api/marketing/review"
                 label="Run weekly review"
@@ -221,6 +208,20 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             {log[0] ? `Last active ${when(log[0].created_at)}.` : "No activity yet."}
           </p>
         </header>
+
+        <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+          chat={{
+            agentKey: id,
+            agentName: chatName,
+            canDelegateToBots: id === "marketing",
+            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
+          }}
+        />
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {id === "ceo" ? (
@@ -263,14 +264,6 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             description="Private to this agent, on top of the company database and its department's database."
           />
         )}
-
-        <AgentAssetsPanel
-          mode="both"
-          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
-          fixedAgentKey={id === "ceo" ? undefined : id}
-          showFilters={id === "ceo" || id === "marketing"}
-          allowAskAgent
-        />
 
         {id === "marketing" && (
           <MarketingOffice

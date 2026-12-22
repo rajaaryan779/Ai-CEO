@@ -65,7 +65,7 @@ const BOTS: BotNode[] = [
     x: 835,
     y: 155,
     status: "ready",
-    tools: ["draft_seo_article", "plan_seo_refresh", "cluster_keywords", "audit_technical_seo"],
+    tools: ["audit_technical_seo", "score_ai_readiness", "map_keywords", "draft_seo_article"],
     inputs: "ODI market gaps, GSC decay alerts, AI citation probes",
     outputs: "GEO/AEO-scored article drafts, JSON-LD, refresh briefs",
     collaboratesWith: ["Intelligence Bot", "Content & Creative Bot", "Social & CMS Publisher"],

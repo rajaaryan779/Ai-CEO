@@ -45,20 +45,20 @@ export function DepartmentHeader({ data }: { data: MarketingWorkspaceData }) {
     <header className="border-b border-border bg-card/60 backdrop-blur">
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" />
               Ai-CEO Overview
             </Link>
             <div className="flex items-center gap-2.5">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-primary/15 text-primary">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
                 <Megaphone className="size-4.5" />
               </span>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-lg font-semibold leading-none">{data.business.name} · Marketing Department</h1>
                   <Badge variant={running > 0 ? "default" : "outline"} className="text-[11px]">
                     {running > 0 ? `${running} bot working` : "Standby"}
@@ -82,7 +82,7 @@ export function DepartmentHeader({ data }: { data: MarketingWorkspaceData }) {
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
           <StatPill label="Active Bots" value={`${data.bots.filter((b) => b.enabled).length} / ${data.bots.length}`} />
-          <StatPill label="Tasks Done" value={`${done} / ${data.tasks.length}`} />
+          <StatPill label="Tasks Done" value={`${data.taskTotals?.done ?? done} / ${data.taskTotals?.total ?? data.tasks.length}`} />
           <StatPill label="Needs Approval" value={String(awaiting)} highlight={awaiting > 0} />
           <StatPill label="Claims / Gaps" value={`${data.claims.length} / ${data.marketGaps.length}`} />
           <StatPill label="Spend Today" value={`$${data.spentToday.toFixed(2)} / $${data.settings.daily_spend_cap_usd}`} />

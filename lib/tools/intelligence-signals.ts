@@ -18,7 +18,7 @@ import {
   domainOf,
 } from "@/lib/intelligence/signals-fetch";
 import { diffPricing, type PricePlan } from "@/lib/intelligence/pricing";
-import { diffSitemaps, sitemapMap, contentGaps, firstSegment } from "@/lib/intelligence/site-changes";
+import { diffSitemaps, nextSitemapSnapshot, sitemapMap, contentGaps, firstSegment, trustedEntries } from "@/lib/intelligence/site-changes";
 import { dedupeArticles, dailyCounts, detectSpikes, topSources, weeklyCounts } from "@/lib/intelligence/news";
 import { topByEngagement, communityByPlatform, engagement } from "@/lib/intelligence/community";
 import { countBy, keywordHits, diffRoles, type Ats, type Role } from "@/lib/intelligence/hiring";
@@ -38,7 +38,7 @@ const clampInt = (v: unknown, def: number, min: number, max: number) => {
 
 type Snapshot = { data: Record<string, unknown>; content_hash: string; captured_at: string };
 
-async function lastSnapshot(businessId: string, kind: string, subject: string): Promise<Snapshot | null> {
+export async function lastSnapshot(businessId: string, kind: string, subject: string): Promise<Snapshot | null> {
   const { data, error } = await getSupabase()
     .from("intel_snapshots")
     .select("data, content_hash, captured_at")
@@ -53,7 +53,7 @@ async function lastSnapshot(businessId: string, kind: string, subject: string): 
 }
 
 // Stores a new snapshot only when the content differs from the last one.
-async function saveSnapshot(businessId: string, kind: string, subject: string, data: Record<string, unknown>, prevHash?: string): Promise<{ hash: string; saved: boolean }> {
+export async function saveSnapshot(businessId: string, kind: string, subject: string, data: Record<string, unknown>, prevHash?: string): Promise<{ hash: string; saved: boolean }> {
   const hash = contentSha256(JSON.stringify(data));
   if (prevHash === hash) return { hash, saved: false };
   const { error } = await getSupabase().from("intel_snapshots").insert({ business_id: businessId, kind, subject, data, content_hash: hash });
@@ -184,14 +184,16 @@ export const intelligenceSignalTools = {
         : "",
       limitations(r.errors),
     ].join("\n");
-    const doc = await saveSignalReport(businessId, { title: `Pricing: ${name}`, body: md, kind: "pricing" });
+    const doc = params.report === false ? {} : await saveSignalReport(businessId, { title: `Pricing: ${name}`, body: md, kind: "pricing" });
 
     const summary = r.plans.length
       ? `${name}: ${r.plans.length} price point(s) on ${r.pricing_url} (${r.method}), ${r.plans.slice(0, 4).map((p) => `${p.name} ${fmtPrice(p)}`).join("; ")}` +
         (diff ? `; since ${prevDate}: +${diff.added.length} new, -${diff.removed.length} removed, ${diff.changed.length} price change(s)` : "; baseline saved") +
         (r.history.length ? `; ${r.history.length} Wayback captures checked` : "")
       : `${name}: ${r.note}${r.pricing_url ? ` (${r.pricing_url})` : ""}`;
-    return { status: "ok", summary, data: { ...r, name, diff, previous_snapshot: prevDate, history_changes: historyChanges, ...doc } };
+    // New for SEO/Creative only when prices were found and are a first baseline or differ from the last run.
+    const changed = r.plans.length > 0 && (!diff || diff.added.length + diff.removed.length + diff.changed.length > 0);
+    return { status: "ok", summary, data: { ...r, name, changed, diff, previous_snapshot: prevDate, history_changes: historyChanges, ...doc } };
   },
 
   async detect_site_changes(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
@@ -210,17 +212,31 @@ export const intelligenceSignalTools = {
           mdParts.push(`## ${domain}\nNo sitemap URLs found (checked: ${s.sitemaps_checked.join(", ") || "none reachable"}).`);
           continue;
         }
-        const map = sitemapMap(s.entries);
+        // A failed sitemap file or the URL cap leaves URLs unread: they are not
+        // "removed", and the previous baseline keeps them for the next run.
+        const complete = !s.failed.length && !s.truncated;
         const prev = await lastSnapshot(businessId, "sitemap", domain);
-        const diff = prev ? diffSitemaps((prev.data.urls as Record<string, string>) ?? {}, s.entries) : null;
-        const snap = await saveSnapshot(businessId, "sitemap", domain, { urls: map }, prev?.content_hash);
+        const prevUrls = prev ? ((prev.data.urls as Record<string, string>) ?? {}) : null;
+        // A baseline stays "partial" until one run has read every sitemap file.
+        const prevPartial = prev?.data.complete === false;
+        const diff = prevUrls ? diffSitemaps(prevUrls, prevPartial ? trustedEntries(prevUrls, prev!.captured_at, s.entries) : s.entries, complete) : null;
+        const map = nextSitemapSnapshot(prevUrls, s.entries, complete);
+        const snap = await saveSnapshot(businessId, "sitemap", domain, { urls: map, complete: complete || (!!prev && !prevPartial) }, prev?.content_hash);
+        const read = Object.keys(sitemapMap(s.entries));
         const sections: Record<string, number> = {};
-        for (const loc of Object.keys(map)) sections[firstSegment(loc)] = (sections[firstSegment(loc)] ?? 0) + 1;
+        for (const loc of read) sections[firstSegment(loc)] = (sections[firstSegment(loc)] ?? 0) + 1;
+        const siteLimits = [
+          ...s.failed,
+          ...(s.truncated ? [`sitemap read stopped at the URL or file cap (${read.length} URLs read)`] : []),
+          ...(complete ? [] : ["removed URLs are not reported for this run: unread files could still list them"]),
+          ...(prevPartial ? ["the earlier read was incomplete, so only pages the site dates after it are counted as new"] : []),
+        ];
         const topSections = Object.entries(sections).sort((a, b) => b[1] - a[1]).slice(0, 10);
         results.push({
           domain,
-          urls: Object.keys(map).length,
+          urls: read.length,
           truncated: s.truncated,
+          complete,
           baseline: !prev,
           since: prev?.captured_at.slice(0, 10) ?? null,
           added: diff?.added.length ?? 0,
@@ -233,11 +249,13 @@ export const intelligenceSignalTools = {
           top_sections: topSections,
           snapshot_saved: snap.saved,
           errors: s.errors,
+          failed: s.failed,
+          limitations: siteLimits,
         });
         mdParts.push(
           [
             `## ${domain}`,
-            `${Object.keys(map).length} URLs in sitemap${s.truncated ? " (capped)" : ""}. Sections: ${topSections.map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+            `${read.length} URLs in sitemap${s.truncated ? " (capped)" : ""}${s.failed.length ? `, ${s.failed.length} sitemap file(s) unreadable` : ""}. Sections: ${topSections.map(([k, v]) => `${k} ${v}`).join(", ")}.`,
             diff
               ? `Since ${prev!.captured_at.slice(0, 10)}: +${diff.added.length} new, -${diff.removed.length} removed, ${diff.updated.length} updated (lastmod).\n${Object.entries(diff.by_section)
                   .sort((a, b) => b[1].added + b[1].updated - (a[1].added + a[1].updated))
@@ -245,7 +263,10 @@ export const intelligenceSignalTools = {
                   .map(([sec, c]) => `- ${sec}: +${c.added} / -${c.removed} / ~${c.updated}`)
                   .join("\n")}\n${diff.added.slice(0, 20).map((u) => `  - new: ${u}`).join("\n")}`
               : "Baseline captured; changes show from the next run.",
-          ].join("\n"),
+            siteLimits.length ? `Limitations:\n${siteLimits.slice(0, 10).map((e) => `- ${e}`).join("\n")}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n"),
         );
       } catch (err) {
         results.push({ domain, error: err instanceof Error ? err.message : String(err) });
@@ -253,11 +274,14 @@ export const intelligenceSignalTools = {
     }
     const ok = results.filter((r) => !("error" in r));
     if (!ok.length) throw new Error(`detect_site_changes could not read any sitemap: ${results.map((r) => `${r.domain}: ${r.error}`).join("; ")}`);
-    const doc = await saveSignalReport(businessId, { title: `Site changes: ${domains.slice(0, 3).join(", ")}${domains.length > 3 ? "…" : ""}`, body: `# Competitor site changes (sitemaps)\n\n${mdParts.join("\n\n")}` });
+    // Something for SEO/Creative to act on: a first baseline or any URL change.
+    const changed = ok.some((r) => r.baseline || Number(r.added) + Number(r.removed) + Number(r.updated) > 0);
+    const partial = ok.filter((r) => r.complete === false).length;
+    const doc = params.report === false ? {} : await saveSignalReport(businessId, { title: `Site changes: ${domains.slice(0, 3).join(", ")}${domains.length > 3 ? "…" : ""}`, body: `# Competitor site changes (sitemaps)\n\n${mdParts.join("\n\n")}` });
     return {
       status: "ok",
-      summary: `Checked ${results.length} sitemap(s): ${ok.map((r) => (r.baseline ? `${r.domain} baseline ${r.urls} URLs` : `${r.domain} +${r.added}/-${r.removed}/~${r.updated}`)).join("; ")}${results.length > ok.length ? `; ${results.length - ok.length} without sitemap` : ""}`,
-      data: { sites: results, ...doc },
+      summary: `Checked ${results.length} sitemap(s): ${ok.map((r) => (r.baseline ? `${r.domain} baseline ${r.urls} URLs` : `${r.domain} +${r.added}/-${r.removed}/~${r.updated}`)).join("; ")}${results.length > ok.length ? `; ${results.length - ok.length} without sitemap` : ""}${partial ? `; ${partial} read only partly (removals not counted)` : ""}`,
+      data: { changed, sites: results, ...doc },
     };
   },
 
@@ -273,10 +297,15 @@ export const intelligenceSignalTools = {
     if (!own.entries.length) throw new Error(`no sitemap URLs found for ${ours}; cannot tell what we already cover`);
     const compData: Array<{ domain: string; entries: typeof own.entries; urls: number }> = [];
     const errors: string[] = [...own.errors.map((e) => `${ours}: ${e}`)];
+    // Unread URLs of ours can make a topic we cover look like a gap.
+    if (own.failed.length || own.truncated) errors.unshift(`our sitemap was read only partly (${own.entries.length} URLs): some gaps below may already be covered`);
     for (const d of comps.slice(0, 8)) {
       try {
         const s = await collectSitemap(d, { maxUrls: 20_000 });
-        if (s.entries.length) compData.push({ domain: d, entries: s.entries, urls: s.entries.length });
+        if (s.entries.length) {
+          compData.push({ domain: d, entries: s.entries, urls: s.entries.length });
+          errors.push(...s.failed.map((e) => `${d} (partly read): ${e}`));
+        }
         // Say why (robots.txt or sitemap 403, timeout...) instead of only "none found".
         else errors.push(`${d}: no sitemap URLs found${s.errors.length ? ` (${s.errors.slice(0, 3).join("; ")})` : ""}`);
       } catch (err) {
@@ -338,13 +367,15 @@ export const intelligenceSignalTools = {
       `\n## Latest articles\n${articles.slice(0, 25).map((a) => `- ${a.published_at.slice(0, 10)} · ${a.source} · [${a.title}](${a.url})`).join("\n") || "- none"}`,
       limitations(r.errors),
     ].join("\n");
-    const doc = await saveSignalReport(businessId, { title: `News & mentions: ${query}`, body: md });
+    const doc = params.report === false ? {} : await saveSignalReport(businessId, { title: `News & mentions: ${query}`, body: md });
     return {
       status: "ok",
       summary: `${articles.length} unique article(s) about "${query}" in ${days} days (Google News ${r.counts.google_news}, GDELT ${r.counts.gdelt}); ${spikes.length} spike day(s)${spikes.length ? ` (${spikes.map((s) => `${s.date}: ${s.value}`).join(", ")})` : ""}${prev ? `; ${fresh.length} new since last run` : ""}`,
       data: {
         query,
         days,
+        // New for SEO/Creative: articles on a first run, or articles not seen last run.
+        changed: prev ? fresh.length > 0 : articles.length > 0,
         total: articles.length,
         counts: r.counts,
         daily,

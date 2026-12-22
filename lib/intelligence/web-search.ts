@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { parseHTML } from "linkedom";
 import { claudeBinary } from "../agents/claude-cli.ts";
 import { cacheKeyFor } from "./research-text.ts";
+import { searxngReady } from "./searxng-autostart.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -97,9 +98,14 @@ async function searchSearXng(query: string, limit: number, errors: string[]): Pr
     const u = new URL(`${baseUrl}/search`);
     u.searchParams.set("q", query);
     u.searchParams.set("format", "json");
-    const data = (await fetchJsonWithTimeout(u.toString(), {}, 10_000)) as {
+    const ask = async () => (await fetchJsonWithTimeout(u.toString(), {}, 10_000)) as {
       results?: Array<{ title?: string; url?: string; content?: string; engine?: string; publishedDate?: string | null }>;
     };
+    // "fetch failed" means nothing is listening: start the local search, then ask again.
+    const data = await ask().catch(async (err) => {
+      if (!(err instanceof TypeError) || !(await searxngReady())) throw err;
+      return ask();
+    });
     return (data.results ?? []).slice(0, limit).map((x) => ({
       title: String(x.title ?? ""),
       url: String(x.url ?? ""),

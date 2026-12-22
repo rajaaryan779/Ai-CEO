@@ -64,16 +64,33 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     id: "seo",
     name: "SEO / GEO / AEO Bot",
     title: "Search & AI Visibility Specialist",
-    roleSummary: "Targets buying-intent keywords, writes GEO/AEO answer capsules, JSON-LD & refresh briefs.",
+    roleSummary: "Audits the site, maps buying searches to pages, checks AI answers, and drafts articles, schema and refresh plans.",
     color: "#f97316",
     animation: "typing",
     deskZone: "SEO / GEO Lab",
     defaultModelTier: "sonnet",
     defaultDailyBudgetUsd: 2.0,
-    defaultTools: ["draft_seo_article", "plan_seo_refresh"],
+    defaultTools: [
+      "audit_technical_seo",
+      "check_page_speed",
+      "score_ai_readiness",
+      "search_console_report",
+      "map_keywords",
+      "check_rankings",
+      "probe_ai_citations",
+      "scan_brand_mentions",
+      "check_content_quality",
+      "create_content_brief",
+      "suggest_internal_links",
+      "generate_schema",
+      "generate_llms_txt",
+      "monitor_seo_changes",
+      "draft_seo_article",
+      "plan_seo_refresh",
+    ],
     defaultHandoffTargets: ["creative", "publisher"],
-    inputs: "ODI market gaps, GSC decay alerts, AI citation checks",
-    outputs: "GEO/AEO-scored article drafts, JSON-LD, refresh briefs",
+    inputs: "Company website, buying keywords, market gaps from the Intelligence Bot",
+    outputs: "SEO audits, keyword maps, content briefs, GEO/AEO-scored drafts, JSON-LD",
   },
   {
     id: "creative",
@@ -147,18 +164,23 @@ export function botForTool(toolName: string): string | null {
   return TOOL_TO_BOT.get(toolName) ?? null;
 }
 
+// A task belongs to a bot by its bot_id; only tasks without one fall back to
+// matching the bot's tools or name in the description.
+export function isBotTask(bot: MarketingBotDef, task: { description: string; bot_id?: string | null }): boolean {
+  if (task.bot_id) return task.bot_id === bot.id;
+  const desc = task.description.toLowerCase();
+  return bot.defaultTools.some((tool) => desc.includes(tool.replace(/_/g, " ")) || desc.includes(tool)) ||
+    desc.includes(bot.id) ||
+    desc.includes(bot.name.toLowerCase());
+}
+
 export function deriveBotStatus(
   bot: MarketingBotDef,
-  tasks: Array<{ status: string; description: string }>,
+  tasks: Array<{ status: string; description: string; bot_id?: string | null }>,
   enabled: boolean,
 ): BotWorkStatus {
   if (!enabled) return "paused";
-  const matching = tasks.filter((t) => {
-    const desc = t.description.toLowerCase();
-    return bot.defaultTools.some((tool) => desc.includes(tool.replace(/_/g, " ")) || desc.includes(tool)) ||
-      desc.includes(bot.id) ||
-      desc.includes(bot.name.toLowerCase());
-  });
+  const matching = tasks.filter((t) => isBotTask(bot, t));
   if (matching.some((t) => t.status === "running")) return "working";
   if (matching.some((t) => t.status === "needs_approval")) return "awaiting";
   if (matching.some((t) => t.status === "queued")) return "queued";

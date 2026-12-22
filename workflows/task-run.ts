@@ -1,10 +1,11 @@
 import { sleep } from "workflow";
 import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
-import { runDeptTask, resolveApproval } from "@/lib/agents/department";
+import { runChosenTool, runDeptTask, resolveApproval } from "@/lib/agents/department";
 import { planForObjective } from "@/lib/agents/ceo";
 import { sortTasksByPriority } from "@/lib/agents/priority";
 import { approvalDeadline, expireApproval } from "@/lib/policy/approvals";
+import { replanAllowed } from "@/lib/agents/handoff";
 
 // STEVE_PLAN.md 3 names Vercel Workflow for task execution: "long-running,
 // crash-safe, can pause for approval". Wrapping each run in a step gives it
@@ -13,7 +14,8 @@ import { approvalDeadline, expireApproval } from "@/lib/policy/approvals";
 async function runTaskStep(taskId: string) {
   "use step";
   try {
-    return (await runDeptTask(taskId)).status;
+    const run = await runDeptTask(taskId);
+    return { status: run.status, handoffTaskId: "handoffTaskId" in run ? run.handoffTaskId : null };
   } catch {
     // already logged as an agent_error event inside runDeptTask
     return null;
@@ -41,9 +43,11 @@ export async function approvalTimerWorkflow(taskId: string) {
 async function approveTaskStep(taskId: string) {
   "use step";
   try {
-    await resolveApproval(taskId, true);
+    const run = await resolveApproval(taskId, true);
+    return "handoffTaskId" in run ? run.handoffTaskId : null;
   } catch {
     // already logged as an event inside resolveApproval
+    return null;
   }
 }
 
@@ -51,9 +55,9 @@ async function approveTaskStep(taskId: string) {
 // predicted effect, treat the plan as stale and start a fresh planning cycle
 // for the same objective — the same score<=0.35 cutoff evaluateTask already
 // uses to mark a tool's predictions as unreliable.
-// ponytail: no loop-guard on repeated replanning — the existing daily cost
-// cap (lib/policy/budget.ts) already stops a runaway replan chain.
-async function checkAndReplan(taskId: string) {
+// At most MAX_REPLANS replans per objective; past that a replan_skipped event
+// says why. Returns the new plan's tasks for the caller to run.
+async function checkAndReplan(taskId: string): Promise<{ objectiveId: string; taskIds: string[] } | null> {
   "use step";
   const supabase = getSupabase();
 
@@ -62,17 +66,35 @@ async function checkAndReplan(taskId: string) {
     .select("*, objectives!inner(business_id)")
     .eq("id", taskId)
     .single();
-  if (!task) return;
+  if (!task) return null;
   const businessId = (task.objectives as { business_id: string }).business_id;
 
   const { data: outcome } = await supabase
     .from("outcomes")
-    .select("score")
+    .select("score, expected_effect")
     .eq("task_id", taskId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (typeof outcome?.score !== "number" || outcome.score > 0.35) return;
+  if (typeof outcome?.score !== "number" || outcome.score > 0.35) return null;
+  // A failed tool run is a lesson, not evidence the plan's prediction was wrong.
+  if ((outcome.expected_effect as { kind?: string } | null)?.kind === "tool_run") return null;
+
+  const { count: priorReplans } = await supabase
+    .from("events")
+    .select("id", { count: "exact", head: true })
+    .eq("business_id", businessId)
+    .eq("type", "replan_triggered")
+    .eq("payload->>objective_id", task.objective_id);
+  if (!replanAllowed(priorReplans ?? 0)) {
+    await supabase.from("events").insert({
+      business_id: businessId,
+      agent: "ceo",
+      type: "replan_skipped",
+      payload: { objective_id: task.objective_id, reason: `replan limit reached (${priorReplans} replans already)`, score: outcome.score },
+    });
+    return null;
+  }
 
   await supabase.from("events").insert({
     business_id: businessId,
@@ -82,10 +104,12 @@ async function checkAndReplan(taskId: string) {
   });
 
   try {
-    await planForObjective(task.objective_id);
+    const tasks = await planForObjective(task.objective_id);
+    return tasks.length ? { objectiveId: task.objective_id as string, taskIds: tasks.map((t) => t.id as string) } : null;
   } catch {
     // paused business / daily cap / objective already met — skip silently,
     // same as a human choosing not to replan right now
+    return null;
   }
 }
 
@@ -101,25 +125,64 @@ async function prioritizeTaskIdsStep(taskIds: string[]) {
   return sortTasksByPriority(data).map((t) => t.id);
 }
 
+type TaskRun = { status: string; handoffTaskId?: string | null } | null;
+
+// Runs a task (unless `first` already did), then the teammates it hands off to, in
+// line so model calls stay one at a time; MAX_HANDOFF_HOPS ends the chain.
+// Returns the replanned task ids for the caller to queue.
+async function runChain(taskId: string, first?: TaskRun): Promise<string[]> {
+  const replanned: string[] = [];
+  let id: string | null = taskId;
+  let run: TaskRun | undefined = first;
+  while (id) {
+    if (run === undefined) run = await runTaskStep(id);
+    if (run?.status === "needs_approval") await start(approvalTimerWorkflow, [id]);
+    const replan = await checkAndReplan(id);
+    if (replan) replanned.push(...replan.taskIds);
+    id = run?.handoffTaskId ?? null;
+    run = undefined;
+  }
+  return replanned;
+}
+
 // Replaces the sequential after() loop that used to run objective's tasks —
 // same order, same "one real claude -p call at a time", now durable + priority-ordered.
+// Replanned tasks join the end of the same queue.
 export async function runObjectiveWorkflow(objectiveId: string, taskIds: string[]) {
   "use workflow";
-  const orderedIds = await prioritizeTaskIdsStep(taskIds);
-  for (const taskId of orderedIds) {
-    if ((await runTaskStep(taskId)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
-    await checkAndReplan(taskId);
-  }
+  const queue = await prioritizeTaskIdsStep(taskIds);
+  for (let i = 0; i < queue.length; i++) queue.push(...(await runChain(queue[i])));
 }
 
 export async function runSingleTaskWorkflow(taskId: string) {
   "use workflow";
-  if ((await runTaskStep(taskId)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
-  await checkAndReplan(taskId);
+  await startReplanned(taskId, await runChain(taskId));
+}
+
+async function runChosenToolStep(taskId: string, action: { tool: string; params: Record<string, unknown> }) {
+  "use step";
+  return (await runChosenTool(taskId, action)).status;
+}
+
+// One tool run by hand from a bot's page (app/api/marketing/bots/[botId]/run).
+export async function runChosenToolWorkflow(taskId: string, action: { tool: string; params: Record<string, unknown> }) {
+  "use workflow";
+  if ((await runChosenToolStep(taskId, action)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
 }
 
 export async function approveTaskWorkflow(taskId: string) {
   "use workflow";
-  await approveTaskStep(taskId);
-  await checkAndReplan(taskId);
+  await startReplanned(taskId, await runChain(taskId, { status: "done", handoffTaskId: await approveTaskStep(taskId) ?? null }));
+}
+
+async function objectiveOfStep(taskId: string) {
+  "use step";
+  const { data } = await getSupabase().from("tasks").select("objective_id").eq("id", taskId).maybeSingle();
+  return (data?.objective_id as string | undefined) ?? null;
+}
+
+async function startReplanned(taskId: string, ids: string[]) {
+  if (!ids.length) return;
+  const objectiveId = await objectiveOfStep(taskId);
+  if (objectiveId) await start(runObjectiveWorkflow, [objectiveId, ids]);
 }

@@ -4,6 +4,7 @@ import {
   DEFAULT_CHANNEL_CAPS,
   MARKETING_BOTS,
   deriveBotStatus,
+  isBotTask,
   type BotModelTier,
   type BotWorkStatus,
   type MarketingBotDef,
@@ -51,7 +52,29 @@ export type MergedMarketingBot = MarketingBotDef & {
   status: BotWorkStatus;
   active_task: string | null;
   task_counts: { running: number; queued: number; awaiting: number; done: number };
+  /** Ids of this bot's tasks among the recent ones, to match events by task_id. */
+  task_ids: string[];
+  /** What it really runs on, e.g. "nvidia · nvidia/nemotron-…" or "Claude Code (sonnet)". No secrets. */
+  effective_model: string;
 };
+
+// Mirrors resolveAgentModelConfig in lib/agents/llm-adapter.ts: a saved per-agent key
+// switches a claude_local bot to that provider's API.
+const ADAPTER_PROVIDER: Record<string, string> = {
+  anthropic_api: "anthropic",
+  openai_api: "openai",
+  openrouter: "openrouter",
+  gemini_api: "gemini",
+  nvidia_api: "nvidia",
+  deepseek_api: "deepseek",
+  custom_http: "custom",
+};
+
+function effectiveModelLabel(adapter: string, tier: string, modelId: string | null, keyProvider: string | null): string {
+  const provider = keyProvider ?? (adapter !== "claude_local" ? ADAPTER_PROVIDER[adapter] ?? adapter : null);
+  if (!provider) return `Claude Code (${tier})`;
+  return `${provider} · ${modelId ?? "provider default"}`;
+}
 
 export type DepartmentSettingsState = {
   timezone: string;
@@ -74,13 +97,23 @@ export async function getPrimaryBusiness() {
   return data;
 }
 
-async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>> {
-  const map = new Map<string, { provider: string; api_key_masked: string; endpoint_url: string | null }>();
+type BotSecretInfo = {
+  provider: string;
+  api_key_masked: string;
+  endpoint_url: string | null;
+  model_id?: string | null;
+  adapter_type?: string | null;
+};
+
+async function loadBotSecretsSafe(businessId: string): Promise<Map<string, BotSecretInfo>> {
+  const map = new Map<string, BotSecretInfo>();
   for (const [botId, rec] of listLocalSecrets(businessId)) {
     map.set(botId, {
       provider: rec.provider,
       api_key_masked: rec.api_key_masked,
       endpoint_url: rec.endpoint_url,
+      model_id: rec.model_id ?? null,
+      adapter_type: rec.adapter_type ?? null,
     });
   }
   try {
@@ -91,7 +124,9 @@ async function loadBotSecretsSafe(businessId: string): Promise<Map<string, { pro
       .eq("business_id", businessId);
     if (!error && data) {
       for (const row of data) {
+        const local = map.get(row.bot_id as string);
         map.set(row.bot_id as string, {
+          ...local,
           provider: (row.provider as string) ?? "anthropic",
           api_key_masked: row.api_key_masked as string,
           endpoint_url: (row.endpoint_url as string | null) ?? null,
@@ -127,6 +162,8 @@ export async function getMarketingWorkspaceData() {
     spentToday,
     docsRes,
     deptConnsRes,
+    taskTotalRes,
+    taskDoneRes,
   ] = await Promise.all([
     supabase.from("marketing_department_settings").select("*").eq("business_id", business.id).maybeSingle(),
     supabase.from("marketing_bot_configs").select("*").eq("business_id", business.id),
@@ -134,7 +171,7 @@ export async function getMarketingWorkspaceData() {
     supabase.from("marketing_handoffs").select("*").eq("business_id", business.id).order("created_at", { ascending: false }).limit(25),
     supabase
       .from("tasks")
-      .select("id, description, status, created_at, result, objectives!inner(business_id, text)")
+      .select("id, description, status, created_at, result, bot_id, objectives!inner(business_id, text)")
       .eq("objectives.business_id", business.id)
       .eq("agent", "marketing")
       .order("created_at", { ascending: false })
@@ -154,7 +191,7 @@ export async function getMarketingWorkspaceData() {
       .limit(10),
     supabase
       .from("events")
-      .select("id, type, agent, payload, created_at")
+      .select("id, type, agent, payload, created_at, task_id")
       .eq("business_id", business.id)
       .in("agent", ["marketing", "ceo"])
       .order("created_at", { ascending: false })
@@ -188,6 +225,18 @@ export async function getMarketingWorkspaceData() {
       .select("*")
       .eq("business_id", business.id)
       .eq("department", "marketing"),
+    // Real totals for the header; `tasks` above is only the latest 40.
+    supabase
+      .from("tasks")
+      .select("id, objectives!inner(business_id)", { count: "exact", head: true })
+      .eq("objectives.business_id", business.id)
+      .eq("agent", "marketing"),
+    supabase
+      .from("tasks")
+      .select("id, objectives!inner(business_id)", { count: "exact", head: true })
+      .eq("objectives.business_id", business.id)
+      .eq("agent", "marketing")
+      .eq("status", "done"),
   ]);
 
   const s = settingsRes.data;
@@ -208,6 +257,7 @@ export async function getMarketingWorkspaceData() {
     status: string;
     created_at: string;
     result: unknown;
+    bot_id: string | null;
   }>;
   const cfgMap = new Map((botConfigsRes.data ?? []).map((c) => [c.bot_id as string, c]));
   const policyByScope = new Map<string, BudgetPolicyRecord>();
@@ -219,15 +269,15 @@ export async function getMarketingWorkspaceData() {
     MARKETING_BOTS.map(async (def) => {
       const c = cfgMap.get(def.id);
       const enabled = c?.enabled ?? true;
-      const botTasks = tasks.filter((t) => {
-        const d = t.description.toLowerCase();
-        return def.defaultTools.some((tool) => d.includes(tool.replace(/_/g, " ")) || d.includes(tool)) || d.includes(def.id);
-      });
+      const botTasks = tasks.filter((t) => isBotTask(def, t));
       const policy = policyByScope.get(`marketing:${def.id}`);
       const creditSpentCents = policy
         ? await spendCentsInWindow(business.id, policy.window_kind, "agent", `marketing:${def.id}`)
         : 0;
       const secret = botSecretsMap.get(def.id);
+      const adapterType = (c?.adapter_type as string) ?? secret?.adapter_type ?? "claude_local";
+      const modelTier = (c?.model_tier as BotModelTier) ?? def.defaultModelTier;
+      const modelId = (c?.model_id as string | null) ?? null;
 
       return {
         ...def,
@@ -236,8 +286,8 @@ export async function getMarketingWorkspaceData() {
         reports_to: (c?.reports_to as string) ?? "marketing",
         role_summary: (c?.role_summary as string) ?? def.roleSummary,
         adapter_type: (c?.adapter_type as string) ?? "claude_local",
-        model_tier: ((c?.model_tier as BotModelTier) ?? def.defaultModelTier),
-        model_id: (c?.model_id as string | null) ?? null,
+        model_tier: modelTier,
+        model_id: modelId,
         endpoint_url: (c?.endpoint_url as string | null) ?? null,
         custom_headers: ((c?.custom_headers as Record<string, string>) ?? {}),
         enabled,
@@ -272,19 +322,36 @@ export async function getMarketingWorkspaceData() {
           awaiting: botTasks.filter((t) => t.status === "needs_approval").length,
           done: botTasks.filter((t) => t.status === "done").length,
         },
+        task_ids: botTasks.map((t) => t.id),
+        effective_model: effectiveModelLabel(adapterType, modelTier, modelId ?? secret?.model_id ?? null, secret?.provider ?? null),
       };
     }),
   );
 
   const mcpServers = (mcpRes.data ?? []).filter((m) => servesDepartment((m.departments as string[]) ?? [], "marketing"));
+  // Messaging Houses waiting for the founder (agents don't see them until approved).
+  const { data: messagingDrafts } = await supabase
+    .from("documents")
+    .select("id, title, version, created_at")
+    .eq("business_id", business.id)
+    .eq("kind", "messaging")
+    .is("approved_at", null)
+    .order("created_at", { ascending: false })
+    .limit(10);
 
   return {
+    messagingDrafts: (messagingDrafts ?? []) as Array<{ id: string; title: string; version: number | null; created_at: string }>,
     business,
     supervisor: supervisorOf(team, "marketing")?.name ?? null,
     settings,
     bots,
     handoffs: handoffsRes.data ?? [],
     tasks,
+    // null when the count query fails (e.g. older schema); fall back to `tasks`.
+    taskTotals:
+      taskTotalRes.count == null || taskDoneRes.count == null
+        ? null
+        : { total: taskTotalRes.count, done: taskDoneRes.count },
     contentItems: contentRes.data ?? [],
     claims: claimsRes.data ?? [],
     marketGaps: gapsRes.data ?? [],

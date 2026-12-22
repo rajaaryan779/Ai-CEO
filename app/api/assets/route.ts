@@ -102,6 +102,8 @@ export async function GET(request: Request) {
     department: (d.department as string) ?? "global",
     agent_key: inferBotKeyFromText(`${d.title ?? ""} ${(d.body as string)?.slice(0, 200) ?? ""}`),
     excerpt: String(d.body ?? "").slice(0, 360),
+    download_url: `/api/marketing/deliverables?document=${d.id}`,
+    format: "md",
     created_at: (d.updated_at as string) || (d.created_at as string),
   }));
 

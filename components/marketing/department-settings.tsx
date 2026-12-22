@@ -20,10 +20,12 @@ type ClaimRow = {
 export function DepartmentSettings({
   settings,
   claims,
+  messagingDrafts = [],
   mcpNames,
 }: {
   settings: DepartmentSettingsState;
   claims: ClaimRow[];
+  messagingDrafts?: Array<{ id: string; title: string; version: number | null; created_at: string }>;
   mcpNames: string[];
 }) {
   const router = useRouter();
@@ -76,6 +78,22 @@ export function DepartmentSettings({
     setClaimText("");
     setMetricVal("");
     setSourceRef("");
+    router.refresh();
+  }
+
+  const [approving, setApproving] = useState<string | null>(null);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  async function approveMessaging(documentId: string) {
+    setApproving(documentId);
+    setApproveError(null);
+    const res = await fetch("/api/marketing/messaging/approve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document_id: documentId }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string; warning?: string };
+    setApproving(null);
+    if (!res.ok || body.warning) setApproveError(body.error ?? body.warning ?? "approval failed");
     router.refresh();
   }
 
@@ -194,6 +212,26 @@ export function DepartmentSettings({
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          {messagingDrafts.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3">
+              <p className="text-xs text-muted-foreground">
+                Messaging Houses waiting for your approval. Agents don&apos;t use them, and their claims don&apos;t count at the
+                Publish Gate, until you approve.
+              </p>
+              {messagingDrafts.map((d) => (
+                <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="font-medium">
+                    {d.title}
+                    {d.version ? <span className="ml-1 text-xs text-muted-foreground">v{d.version}</span> : null}
+                  </span>
+                  <Button size="xs" disabled={approving === d.id} onClick={() => approveMessaging(d.id)}>
+                    {approving === d.id ? "Approving…" : "Approve"}
+                  </Button>
+                </div>
+              ))}
+              {approveError && <p className="text-xs text-destructive">{approveError}</p>}
+            </div>
+          )}
           <form onSubmit={addClaim} className="grid gap-2 sm:grid-cols-4">
             <input
               value={claimText}
@@ -229,8 +267,13 @@ export function DepartmentSettings({
                 </div>
                 <div className="flex items-center gap-2">
                   {c.metric_value && <Badge variant="secondary">{c.metric_value}</Badge>}
-                  <Button size="xs" variant="outline" onClick={() => toggleClaim(c)}>
-                    {c.status === "active" ? "Active" : "Retired"}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => toggleClaim(c)}
+                    title={c.status === "proposed" ? "Drafted by the Intelligence Bot: activate it once you've checked the source" : undefined}
+                  >
+                    {c.status === "active" ? "Active" : c.status === "proposed" ? "Proposed · activate" : "Retired"}
                   </Button>
                 </div>
               </div>

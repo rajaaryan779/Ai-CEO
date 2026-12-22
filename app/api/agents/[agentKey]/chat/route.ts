@@ -1,3 +1,4 @@
+import { getOrCreateDirectObjective } from "@/lib/agents/direct-objective";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { start } from "workflow/api";
@@ -5,6 +6,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { normalizeChatReply, resolveAgentChat, withoutToolRefusals } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
+import { readJsonObject } from "@/lib/api/guards";
 import { generateTextForAgent, resolveAgentModelConfig, streamPayloadForAgent, type PromptPayload } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
 import {
@@ -36,34 +38,6 @@ const PostSchema = z.object({
   run_now: z.boolean().default(true),
   stream: z.boolean().default(false),
 });
-
-async function getOrCreateDirectObjective(businessId: string): Promise<string> {
-  const supabase = getSupabase();
-  const { data: existing } = await supabase
-    .from("objectives")
-    .select("id")
-    .eq("business_id", businessId)
-    .eq("text", "Direct Agent Delegations")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (existing?.id) return existing.id;
-
-  const { data: created, error } = await supabase
-    .from("objectives")
-    .insert({
-      business_id: businessId,
-      text: "Direct Agent Delegations",
-      target_metric: "tasks_completed",
-      target_value: 10,
-      deadline: new Date(Date.now() + 30 * 864e5).toISOString(),
-      kind: "goal",
-    })
-    .select("id")
-    .single();
-  if (error || !created) throw new Error(error?.message ?? "Failed to create delegation objective");
-  return created.id;
-}
 
 export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
@@ -131,7 +105,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
 
 export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
-  const parsed = PostSchema.safeParse(await request.json().catch(() => ({})));
+  const parsed = PostSchema.safeParse(await readJsonObject(request));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid chat payload" }, { status: 400 });
   }
@@ -430,14 +404,18 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   if (attachedContext) {
     assetBlocks.push(`[ATTACHED ASSET CONTEXT]\n${attachedContext}`);
   }
-  const deliverables = listDeliverables().slice(0, 4);
+  const { data: recentDocs } = await supabase.from("documents").select("id, title").eq("business_id", business.id).order("updated_at", { ascending: false }).limit(4);
+  const deliverables = [
+    ...listDeliverables().filter((f) => f.format === "md").slice(0, 4).map((f) => ({ name: f.filename, url: f.download_url })),
+    ...(recentDocs ?? []).map((d) => ({ name: String(d.title), url: `/api/marketing/deliverables?document=${d.id}` })),
+  ];
   if (retrieved?.contextText) {
     assetBlocks.push(`[KNOWLEDGE BASE — passages relevant to this message; cite the ones you use as [n]]\n${retrieved.contextText}`);
   }
   if (deliverables.length) {
     assetBlocks.push(
-      `[STORED DELIVERABLE FILES]\n` +
-        deliverables.map((f) => `- ${f.filename} (${f.format.toUpperCase()}, ${f.download_url})`).join("\n"),
+      `[STORED DOCUMENTS — all Markdown. When the founder asks for one, give only its link. Only if they name Word or HTML, give that one link instead, with &as=word or &as=html added.]\n` +
+        deliverables.map((f) => `- [${f.name}](${f.url})`).join("\n"),
     );
   }
 
@@ -529,6 +507,25 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     };
   };
 
+  // The founder's turn stays (loadSessionTurns drops it from model history since no reply
+  // follows); flag it and log the failure so it is visible.
+  const recordChatFailure = async (err: unknown) => {
+    const reason = err instanceof Error ? err.message : "Agent model call failed";
+    if (insertedUserMsg?.id) {
+      await supabase
+        .from("agent_messages")
+        .update({ metadata: { ...(insertedUserMsg.metadata ?? {}), failed: true, error: reason.slice(0, 300) } })
+        .eq("id", insertedUserMsg.id);
+    }
+    await supabase.from("events").insert({
+      business_id: business.id,
+      agent: resolved.agent,
+      type: "agent_error",
+      payload: { ok: false, reason, purpose: "agent_chat", ...(resolved.botId ? { bot_id: resolved.botId } : {}) },
+    });
+    return reason;
+  };
+
   if (stream) {
     const encoder = new TextEncoder();
     const sse = new ReadableStream({
@@ -547,7 +544,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
           const { assistantMsg, sessionMeta } = await finalizeAssistantTurn(reply);
           send("done", { userMessage: userMsg, assistantMessage: assistantMsg, activeSession: sessionMeta });
         } catch (err) {
-          send("error", { error: err instanceof Error ? err.message : "Agent model call failed" });
+          send("error", { error: await recordChatFailure(err) });
         } finally {
           controller.close();
         }
@@ -573,10 +570,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       .join("\n\n");
     reply = await generateTextForAgent(modelCfg, staticSystem, combinedPrompt, recordUsage);
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Agent model call failed" },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: await recordChatFailure(err) }, { status: 500 });
   }
 
   const { assistantMsg, sessionMeta } = await finalizeAssistantTurn(reply);

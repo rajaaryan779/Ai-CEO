@@ -2,7 +2,7 @@ export type ClaimRecord = {
   id?: string;
   claim_text: string;
   metric_value?: string | null;
-  status?: "active" | "retired";
+  status?: "proposed" | "active" | "retired";
   expires_at?: string | null;
 };
 
@@ -66,7 +66,8 @@ export function validateClaims(
 
   for (const raw of assertions) {
     const key = norm(raw);
-    const matching = approvedClaims.filter((c) => claimMatches(c, key));
+    // A proposed claim is not substantiation until the founder approves it.
+    const matching = approvedClaims.filter((c) => c.status !== "proposed" && claimMatches(c, key));
     if (matching.length === 0) {
       ungrounded.push(raw);
     } else if (!matching.some((c) => !isExpired(c, now))) {
@@ -79,4 +80,15 @@ export function validateClaims(
     ungrounded,
     expired,
   };
+}
+
+/**
+ * A model-drafted claim may cite only a URL that appears in its evidence or the
+ * exact title of a saved document. Headings the bot wrote itself (e.g. "Top
+ * market gaps (ODI)") show the model saw something, not that a source says it.
+ */
+export function isCitableSource(sourceRef: string, evidence: string, documentTitles: readonly string[]): boolean {
+  const ref = sourceRef.trim();
+  if (/^https?:\/\/\S+$/i.test(ref)) return evidence.includes(ref);
+  return documentTitles.some((t) => t.trim() === ref);
 }

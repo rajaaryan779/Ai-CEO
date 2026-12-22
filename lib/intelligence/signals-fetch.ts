@@ -8,7 +8,7 @@ import { USER_AGENT, detectChallengePage } from "./crawler.ts";
 import { extractPage } from "./html-extract.ts";
 import { looksLikeBlockPage } from "./research-text.ts";
 import { expansionQueries, parseAutocomplete, buildKeywordUniverse } from "./keywords.ts";
-import { extractPricing, findPricingLinks, parseWaybackCdx, pickEvenly, type PricePlan } from "./pricing.ts";
+import { extractPricing, findPricingLinks, looksLikePricingPath, parseWaybackCdx, pickEvenly, type PricePlan } from "./pricing.ts";
 import { decodeSitemapBytes, parseSitemapEntries, MAX_SITEMAP_URLS, type SitemapEntry } from "./site-changes.ts";
 import { parseGoogleNewsRss, parseGdeltArtlist, parseGdeltTimeline, type Article } from "./news.ts";
 import { parseHnHits, parseRedditListing, redditTimeWindow, type CommunityPost } from "./community.ts";
@@ -222,7 +222,7 @@ export async function collectPricing(input: string, opts: { history?: boolean; m
   const tried: string[] = [];
   const given = /^https?:\/\//i.test(input.trim()) ? input.trim().replace(/^http:/i, "https:") : "";
   const candidates: string[] = [];
-  if (given && /pricing|plans/i.test(new URL(given).pathname)) candidates.push(given);
+  if (given && looksLikePricingPath(new URL(given).pathname)) candidates.push(given);
   if (!candidates.length) {
     const home = await getHtml(given || `https://${domain}/`);
     if (home && home.status === 200) candidates.push(...findPricingLinks(home.html, home.url));
@@ -286,7 +286,10 @@ export async function collectPricing(input: string, opts: { history?: boolean; m
 
 // ---------- sitemaps (detect_site_changes, content_gap_analysis) ----------
 
-export type SitemapCollection = { domain: string; sitemaps_checked: string[]; entries: SitemapEntry[]; truncated: boolean; errors: string[] };
+// failed: sitemap files that exist (listed in robots.txt or an index, or the one
+// fallback path that worked) but could not be read, so `entries` is incomplete.
+// Misses while probing the fallback paths are only in `errors`.
+export type SitemapCollection = { domain: string; sitemaps_checked: string[]; entries: SitemapEntry[]; truncated: boolean; errors: string[]; failed: string[] };
 
 export async function collectSitemap(domainInput: string, opts: { maxUrls?: number; maxFiles?: number } = {}): Promise<SitemapCollection> {
   const domain = domainOf(domainInput);
@@ -294,6 +297,7 @@ export async function collectSitemap(domainInput: string, opts: { maxUrls?: numb
   const maxUrls = Math.min(MAX_SITEMAP_URLS, opts.maxUrls ?? MAX_SITEMAP_URLS);
   const maxFiles = opts.maxFiles ?? 25;
   const errors: string[] = [];
+  const failed: string[] = [];
   let origin = `https://${domain}`;
   const home = await getHtml(`${origin}/`);
   if (home) origin = new URL(home.url).origin;
@@ -308,12 +312,16 @@ export async function collectSitemap(domainInput: string, opts: { maxUrls?: numb
     const sm = queue.shift()!;
     if (seen.has(sm)) continue;
     seen.add(sm);
+    const fail = (msg: string) => {
+      errors.push(msg);
+      if (!(usedFallback && fallback.includes(sm))) failed.push(msg);
+    };
     try {
       await throttle(new URL(sm).host, 500);
       const res = await safeFetchBytes(sm, { headers: { "User-Agent": USER_AGENT }, timeoutMs: 20_000, maxBytes: 50 * 1024 * 1024 });
       checked.push(sm);
       if (res.status !== 200) {
-        errors.push(`${sm}: HTTP ${res.status}`);
+        fail(`${sm}: HTTP ${res.status}`);
         continue;
       }
       const parsed = parseSitemapEntries(decodeSitemapBytes(res.bytes));
@@ -325,11 +333,11 @@ export async function collectSitemap(domainInput: string, opts: { maxUrls?: numb
         usedFallback = false;
       }
     } catch (err) {
-      errors.push(`${sm}: ${err instanceof Error ? err.message : String(err)}`);
+      fail(`${sm}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   if (queue.length && checked.length >= maxFiles) errors.push(`stopped after ${maxFiles} sitemap files (${queue.length} not read)`);
-  return { domain, sitemaps_checked: checked, entries, truncated: entries.length >= maxUrls || queue.length > 0, errors };
+  return { domain, sitemaps_checked: checked, entries, truncated: entries.length >= maxUrls || queue.length > 0, errors, failed };
 }
 
 // ---------- monitor_news_and_mentions ----------

@@ -208,7 +208,14 @@ export function extractPricing(html: string): { plans: PricePlan[]; method: "jso
   return { plans: text, method: text.length ? "text" : "none" };
 }
 
-// Same-site links whose href or text says pricing/plans, best first.
+// A path segment that names a plans page ("/pricing", "/en/plans-and-pricing"),
+// not a product that merely contains the word ("/pricing-intelligence").
+const PRICING_SEGMENT = /^(pricing|plans|prices|plans-(and-)?pricing|pricing-(and-)?plans)(\.[a-z]{2,5})?$/i;
+export function looksLikePricingPath(pathname: string): boolean {
+  return pathname.split("/").some((seg) => PRICING_SEGMENT.test(seg));
+}
+
+// Same-site links whose path or text says pricing/plans, best first.
 export function findPricingLinks(html: string, baseUrl: string): string[] {
   const base = new URL(baseUrl);
   const host = base.hostname.replace(/^www\./, "");
@@ -216,9 +223,11 @@ export function findPricingLinks(html: string, baseUrl: string): string[] {
   for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const href = m[1];
     const text = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    if (!/pricing|plans/i.test(href) && !/^(pricing|plans|plans (&|and) pricing|pricing (&|and) plans)$/i.test(text)) continue;
+    const textSaysPricing = /^(pricing|plans|plans (&|and) pricing|pricing (&|and) plans)$/i.test(text);
+    if (!textSaysPricing && !/pricing|plans/i.test(href)) continue;
     try {
       const u = new URL(href, base);
+      if (!textSaysPricing && !looksLikePricingPath(u.pathname)) continue;
       if (u.hostname.replace(/^www\./, "") !== host || !/^https?:$/.test(u.protocol)) continue;
       u.hash = "";
       out.push({ url: u.toString(), score: (/\/pricing\/?$/i.test(u.pathname) ? 0 : /\/plans\/?$/i.test(u.pathname) ? 1 : 2) + u.pathname.length / 1000 });

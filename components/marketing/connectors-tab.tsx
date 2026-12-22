@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, CheckCircle2, Globe, KeyRound, Megaphone, Plug, Share2, X } from "lucide-react";
@@ -180,6 +180,18 @@ export function ConnectorsTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modalPlatform?.platform, fieldValues.endpoint_url, fieldValues.api_key]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const dialogOpen = modalPlatform !== null;
+  useEffect(() => {
+    if (!dialogOpen) return;
+    dialogRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialogOpen]);
+
   function closeModal() {
     setModalPlatform(null);
     setFeedback(null);
@@ -337,10 +349,17 @@ export function ConnectorsTab({
 
       {modalPlatform && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl">
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="connector-dialog-title"
+            tabIndex={-1}
+            className="w-full max-w-lg rounded-2xl border border-border bg-card p-5 shadow-2xl outline-none"
+          >
             <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
               <div>
-                <h3 className="flex items-center gap-2 text-base font-semibold">
+                <h3 id="connector-dialog-title" className="flex items-center gap-2 text-base font-semibold">
                   <KeyRound className="size-4 text-primary" />
                   {modalPlatform.name}
                 </h3>

@@ -5,6 +5,7 @@ import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { type UsageCallback } from "@/lib/agents/claude-cli";
 import { generateJsonForAgent, resolveAgentModelConfig, type ResolvedAgentModel } from "@/lib/agents/llm-adapter";
 import { evaluateTask } from "@/lib/agents/evaluator";
+import { lessonsTextFor } from "@/lib/agents/lessons";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
 import { knowledgePack } from "@/lib/knowledge/cag";
@@ -16,11 +17,13 @@ import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
 import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
+import { MAX_HANDOFF_HOPS, handoffHop, pickHandoffTarget, worthHandingOff } from "@/lib/agents/handoff";
 import { botSkill } from "@/lib/marketing/bot-skills";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
 import { parseMcpToolName } from "@/lib/mcp/names";
 
-type DeptAction = { tool: string; params: Record<string, unknown>; reasoning: string };
+// manual: the founder ran this tool by hand, so no work is queued for other bots.
+type DeptAction = { tool: string; params: Record<string, unknown>; reasoning: string; manual?: boolean };
 
 
 type DeptConfig = {
@@ -35,19 +38,6 @@ type DeptConfig = {
 };
 
 const ACTION_SHAPE = '{"tool": string, "params": object, "reasoning": string}';
-
-async function lessonsTextFor(agent: string) {
-  const { data: lessons } = await getSupabase()
-    .from("lessons")
-    .select("text, confidence")
-    .eq("agent", agent)
-    // model-written ("distilled") lessons before templated ones, then by confidence
-    .order("source", { ascending: true })
-    .order("confidence", { ascending: false })
-    .limit(3);
-  if (!lessons?.length) return "none yet";
-  return lessons.map((l) => `- ${l.text} (confidence ${l.confidence})`).join("\n");
-}
 
 // One agent per department (STEVE_PLAN.md 5.2), built from lib/agents/registry.ts.
 // Each differs only by its role, the tools it may call (and their param shapes)
@@ -116,10 +106,11 @@ export async function botScopeFor(businessId: string, botId: string): Promise<Bo
     .eq("bot_id", botId)
     .maybeSingle();
   const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
-  const allowed = list(cfg?.allowed_tools);
+  // Settings save every tool as allowed, approval or blocked. Offer all but the blocked
+  // ones (approval holds the call later), including tools added since the last save.
   return {
     enabled: cfg?.enabled ?? true,
-    allowed: allowed.length ? allowed : def.defaultTools,
+    allowed: [...new Set([...def.defaultTools, ...list(cfg?.allowed_tools), ...list(cfg?.approval_tools)])],
     approval: list(cfg?.approval_tools),
     blocked: list(cfg?.blocked_tools),
   };
@@ -142,15 +133,19 @@ export function scopeDeptToBot(dept: DeptConfig, scope: BotScope, mcpNames: Set<
 }
 
 // After a marketing tool finishes: the bot reports to Marketing Head, Marketing
-// Head reports to the CEO, and the bot hands off to its next teammate.
+// Head reports to the CEO, and the bot hands off to its next teammate by queuing
+// a task for it under the same objective. Returns that task's id (the caller's
+// workflow runs it), or null when there is no handoff.
 async function reportMarketingCompletion(
   businessId: string,
-  taskId: string,
+  task: RunningTask,
   fromBot: string | null,
   tool: string,
   toolResult: Awaited<ReturnType<ToolFn>>,
-) {
+  manual = false,
+): Promise<string | null> {
   const supabase = getSupabase();
+  const taskId = task.id;
   // A tool no bot owns (e.g. a connected MCP tool) was Marketing Head's own work.
   if (fromBot) await supabase.from("marketing_handoffs").insert({
     business_id: businessId,
@@ -167,24 +162,53 @@ async function reportMarketingCompletion(
     type: "department_report_to_ceo",
     payload: { from_department: "marketing", bot_id: fromBot, tool, summary: toolResult.summary, data: toolResult.data },
   });
-  if (!fromBot) return;
-  const [{ data: deptCfg }, { data: botCfg }] = await Promise.all([
+  if (!fromBot) return null;
+  const hop = handoffHop(task.description);
+  if (manual || hop >= MAX_HANDOFF_HOPS || !worthHandingOff(toolResult.data)) return null;
+  const [{ data: deptCfg }, { data: botCfg }, { data: offBots }] = await Promise.all([
     supabase.from("marketing_department_settings").select("auto_handoff").eq("business_id", businessId).maybeSingle(),
     supabase.from("marketing_bot_configs").select("handoff_targets").eq("business_id", businessId).eq("bot_id", fromBot).maybeSingle(),
+    supabase.from("marketing_bot_configs").select("bot_id").eq("business_id", businessId).eq("enabled", false),
   ]);
-  if (!(deptCfg?.auto_handoff ?? true)) return;
+  if (!(deptCfg?.auto_handoff ?? true)) return null;
   const saved = Array.isArray(botCfg?.handoff_targets) ? (botCfg.handoff_targets as string[]) : [];
   const targets = saved.length ? saved : (MARKETING_BOTS.find((b) => b.id === fromBot)?.defaultHandoffTargets ?? []);
-  if (targets.length > 0) {
-    await supabase.from("marketing_handoffs").insert({
-      business_id: businessId,
-      task_id: taskId,
-      from_bot: fromBot,
-      to_bot: targets[0],
-      summary: toolResult.summary,
-      status: "completed",
-    });
+  const workable = new Set(MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => b.id));
+  const disabled = new Set((offBots ?? []).map((b) => String(b.bot_id)));
+  const target = pickHandoffTarget(targets, workable, disabled, hop);
+  if (!target) return null;
+
+  const fromName = MARKETING_BOTS.find((b) => b.id === fromBot)?.name ?? fromBot;
+  const description =
+    `[handoff:${hop + 1}] ${fromName} finished and handed this to you. What it found: ${toolResult.summary.slice(0, 1000)}\n` +
+    "Act on it with your own tools, working from the saved research (search the company documents for it).";
+  const base = { objective_id: task.objective_id, agent: "marketing", status: "queued" };
+  let { data: created, error } = await supabase
+    .from("tasks")
+    .insert({ ...base, description, bot_id: target, priority: task.priority ?? "medium", delegated_by: fromBot })
+    .select("id")
+    .single();
+  if (error && /priority|delegated_by|bot_id|schema cache/i.test(error.message)) {
+    // Older DB: the "[bot:x]" tag tells runDeptTask which bot runs it.
+    const retry = await supabase
+      .from("tasks")
+      .insert({ ...base, description: `[bot:${target}] ${description}` })
+      .select("id")
+      .single();
+    created = retry.data;
+    error = retry.error;
   }
+  if (error || !created) return null;
+
+  await supabase.from("marketing_handoffs").insert({
+    business_id: businessId,
+    task_id: taskId,
+    from_bot: fromBot,
+    to_bot: target,
+    summary: toolResult.summary,
+    status: "completed",
+  });
+  return created.id as string;
 }
 
 function chooseAction(
@@ -259,7 +283,7 @@ export async function runDeptTask(taskId: string) {
   await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
 
   try {
-    const lessonsText = await lessonsTextFor(task.agent);
+    const lessonsText = await lessonsTextFor({ businessId, agent: task.agent, botId: taskBotId });
     const profile = parseProfile(business?.profile);
     const companyText = business
       ? companyBrief(business, profile.ok ? profile.profile : {})
@@ -335,7 +359,49 @@ export async function runDeptTask(taskId: string) {
   }
 }
 
-type RunningTask = { id: string; agent: string; description: string; predicted_effect: unknown; bot_id?: string | null };
+// One tool the founder picked and filled in on a bot's page. Same policy check, approval
+// hold, events and report as a planned task, but no model chooses anything.
+export async function runChosenTool(taskId: string, action: { tool: string; params: Record<string, unknown> }) {
+  const supabase = getSupabase();
+  const { data: task, error } = await supabase.from("tasks").select("*, objectives!inner(business_id, businesses!inner(status))").eq("id", taskId).single();
+  if (error || !task) throw new Error("task not found");
+  if (task.status !== "queued") throw new Error(`task is ${task.status}, not queued`);
+  const objective = task.objectives as unknown as { business_id: string; businesses: { status: string } };
+  const businessId = objective.business_id;
+  const botId = (task.bot_id as string | null) ?? String(task.description).match(/\[bot:([a-z_]+)\]/)?.[1] ?? "";
+  await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
+  try {
+    if (objective.businesses.status === "paused") throw new Error("agents are paused; resume them first");
+    const blocked = await spendBlockedReason(businessId, task.agent, `marketing:${botId}`);
+    if (blocked) throw new Error(blocked);
+    const scope = await botScopeFor(businessId, botId);
+    if (!scope) throw new Error(`unknown marketing bot '${botId}'`);
+    if (!scope.enabled) throw new Error("this bot is paused; turn it on in its settings");
+    if (scope.blocked.includes(action.tool)) throw new Error(`${action.tool} is blocked in this bot's settings`);
+    const dept = scopeDeptToBot(DEPARTMENTS[task.agent as string], scope, new Set());
+    return await actOnChoice(task, businessId, dept, new Map(), { tool: action.tool, params: action.params, reasoning: "Run by the founder from the agent page", manual: true }, scope.approval);
+  } catch (err) {
+    const result = { ok: false, reason: (err as Error).message };
+    await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    await supabase.from("events").insert({ business_id: businessId, task_id: taskId, agent: task.agent, type: "agent_error", payload: result });
+    return { status: "failed" as const, result };
+  }
+}
+
+// A tool that threw still leaves an outcome (score 0), so failures reach the lessons too.
+async function scoreToolFailure(businessId: string, task: RunningTask, tool: string, reason: string) {
+  await evaluateTask(businessId, task.id, task.agent, tool, null, task.bot_id ?? null, { ok: false, reason }).catch(() => null);
+}
+
+type RunningTask = {
+  id: string;
+  objective_id: string;
+  agent: string;
+  description: string;
+  predicted_effect: unknown;
+  bot_id?: string | null;
+  priority?: string | null;
+};
 
 // Everything after the model's choice: record it, check policy (with the MCP
 // permission for a connected tool), then hold, deny or run it.
@@ -414,7 +480,13 @@ export async function actOnChoice(
   }
 
   if (!run) throw new Error(`unknown tool '${action.tool}'`);
-  const toolResult = await run(action.params, { businessId, taskId });
+  let toolResult: Awaited<ReturnType<ToolFn>>;
+  try {
+    toolResult = await run(action.params, { businessId, taskId });
+  } catch (err) {
+    await scoreToolFailure(businessId, task, action.tool, (err as Error).message);
+    throw err;
+  }
 
   await supabase.from("events").insert({
     business_id: businessId,
@@ -424,16 +496,17 @@ export async function actOnChoice(
     payload: toolResult,
   });
 
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
+  const fromBot =
+    task.agent === "marketing"
+      ? (typeof task.bot_id === "string" && task.bot_id) || task.description.match(/\[bot:([a-z_]+)\]/)?.[1] || botForTool(action.tool)
+      : null;
+  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
 
-  if (task.agent === "marketing") {
-    const taggedBot = task.description.match(/\[bot:([a-z_]+)\]/)?.[1];
-    const fromBot = (typeof task.bot_id === "string" && task.bot_id) || taggedBot || botForTool(action.tool);
-    await reportMarketingCompletion(businessId, taskId, fromBot, action.tool, toolResult);
-  }
+  const handoffTaskId =
+    task.agent === "marketing" ? await reportMarketingCompletion(businessId, task, fromBot, action.tool, toolResult, action.manual) : null;
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
-  return { status: "done" as const, result: toolResult };
+  return { status: "done" as const, result: toolResult, handoffTaskId };
 }
 
 // Before an approval runs a regulated business's public tool, the chosen expert
@@ -564,6 +637,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     toolResult = await run(action.params, { businessId, taskId });
   } catch (err) {
     const reason = (err as Error).message;
+    await scoreToolFailure(businessId, task, action.tool, reason);
     return fail("agent_error", { ok: false, reason }, reason);
   }
 
@@ -582,14 +656,15 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     payload: toolResult,
   });
 
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
+  const fromBot =
+    task.agent === "marketing"
+      ? (typeof task.bot_id === "string" && task.bot_id) || task.description.match(/\[bot:([a-z_]+)\]/)?.[1] || botForTool(action.tool)
+      : null;
+  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
 
-  if (task.agent === "marketing") {
-    const taggedBot = task.description.match(/\[bot:([a-z_]+)\]/)?.[1];
-    const fromBot = (typeof task.bot_id === "string" && task.bot_id) || taggedBot || botForTool(action.tool);
-    await reportMarketingCompletion(businessId, taskId, fromBot, action.tool, toolResult);
-  }
+  const handoffTaskId =
+    task.agent === "marketing" ? await reportMarketingCompletion(businessId, task, fromBot, action.tool, toolResult, action.manual) : null;
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
-  return { status: "done" as const, result: toolResult };
+  return { status: "done" as const, result: toolResult, handoffTaskId };
 }

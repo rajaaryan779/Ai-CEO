@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { listDeliverables, readDeliverableFile } from "@/lib/intelligence/deliverables";
+import { CONTENT_TYPE, listDeliverables, readDeliverableFile } from "@/lib/intelligence/deliverables";
+import { DOC_EXTENSION, docFormat, renderDocument } from "@/lib/intelligence/doc-format";
+import { getSupabase } from "@/lib/supabase/server";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 
@@ -9,12 +11,33 @@ const CreateSchema = z.object({
   competitor_urls: z.array(z.string().url()).max(5).default([]),
 });
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// GET: the stored files. ?file=<name> or ?document=<id> downloads one as it is stored
+// (Markdown); &as=word or &as=html converts it for that download only.
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const file = searchParams.get("file");
 
+  const as = searchParams.get("as");
+  const documentId = searchParams.get("document");
+
+  if (documentId) {
+    const business = await getPrimaryBusiness();
+    const { data: doc } = business && UUID_RE.test(documentId)
+      ? await getSupabase().from("documents").select("title, body").eq("id", documentId).eq("business_id", business.id).maybeSingle()
+      : { data: null };
+    if (!doc) return NextResponse.json({ error: "Document not found" }, { status: 404 });
+    const format = docFormat(as) === "json" ? "md" : docFormat(as);
+    const ext = DOC_EXTENSION[format];
+    const name = String(doc.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "document";
+    return new Response(renderDocument(String(doc.title), String(doc.body ?? ""), format), {
+      headers: { "Content-Type": CONTENT_TYPE[ext], "Content-Disposition": `attachment; filename="${name}.${ext}"` },
+    });
+  }
+
   if (file) {
-    const found = readDeliverableFile(file);
+    const found = readDeliverableFile(file, as);
     if (!found) {
       return NextResponse.json({ error: "Deliverable file not found" }, { status: 404 });
     }

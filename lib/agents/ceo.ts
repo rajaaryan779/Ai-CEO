@@ -63,12 +63,17 @@ export async function planForObjective(objectiveId: string) {
     if (!latestByMetric.has(row.metric)) latestByMetric.set(row.metric, Number(row.value));
   }
 
-  const { data: lessons } = await supabase
-    .from("lessons")
-    .select("agent, text, confidence")
-    .order("source", { ascending: true })
-    .order("confidence", { ascending: false })
-    .limit(5);
+  // This business's lessons (unscoped older rows still count); the unfiltered query
+  // covers a DB without 20261219000000_lessons_scope.sql.
+  const lessonsQuery = (scoped: boolean) => {
+    const q = supabase.from("lessons").select("agent, text, confidence");
+    return (scoped ? q.or(`business_id.eq.${business.id},business_id.is.null`) : q)
+      .order("source", { ascending: true })
+      .order("confidence", { ascending: false })
+      .limit(5);
+  };
+  const scopedLessons = await lessonsQuery(true);
+  const lessons = scopedLessons.error ? (await lessonsQuery(false)).data : scopedLessons.data;
 
   const profile = parseProfile(business.profile);
   const companyText = companyBrief(business, profile.ok ? profile.profile : {});

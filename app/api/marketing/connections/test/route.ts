@@ -6,6 +6,8 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { discoverPlatformChannels } from "@/lib/marketing/channel-discovery";
+import { endpointUrlError, normalizeEndpoint } from "@/lib/marketing/endpoint-guard";
+import { formatServiceRoleError } from "@/lib/agents/supabase-error";
 import {
   isMaskedSecretPlaceholder,
   maskConfigSecrets,
@@ -20,6 +22,9 @@ const TestConnectionSchema = z.object({
   mode: z.enum(["live", "dry_run"]).default("live"),
   config: z.record(z.string(), z.unknown()).default({}),
 });
+
+// Config fields that say where a merged saved secret would be sent.
+const URL_CONFIG_KEYS = ["site_url", "endpoint_url"] as const;
 
 type VerifyResult = {
   ok: boolean;
@@ -187,14 +192,26 @@ export async function POST(request: Request) {
     ([k, v]) => SECRET_CONFIG_KEYS.has(k) && isMaskedSecretPlaceholder(v),
   );
   if (hasMasked) {
-    const { data: existing } = await svc
+    const { data: existing, error: readError } = await svc
       .from("department_connections")
       .select("config")
       .eq("business_id", business.id)
       .eq("department", "marketing")
       .eq("platform", platform)
       .maybeSingle();
+    if (readError) {
+      return NextResponse.json({ error: formatServiceRoleError(readError.message, "Could not load the saved credentials") }, { status: 500 });
+    }
     const prevCfg = (existing?.config as Record<string, unknown> | undefined) ?? {};
+    // A saved secret is only sent to the URL it was saved with: re-enter it to change the URL.
+    for (const urlKey of URL_CONFIG_KEYS) {
+      if (urlKey in mergedConfig && normalizeEndpoint(String(mergedConfig[urlKey] ?? "")) !== normalizeEndpoint(String(prevCfg[urlKey] ?? ""))) {
+        return NextResponse.json(
+          { error: `Re-enter the saved secret to change ${urlKey}: a saved secret is only sent to its saved URL.` },
+          { status: 400 },
+        );
+      }
+    }
     for (const [k, v] of Object.entries(mergedConfig)) {
       if (SECRET_CONFIG_KEYS.has(k) && isMaskedSecretPlaceholder(v)) {
         mergedConfig[k] = prevCfg[k] ?? "";
@@ -216,6 +233,10 @@ export async function POST(request: Request) {
   }
   if (platform === "custom_webhook" && !isPublicHttpsUrl(validation.normalized.endpoint_url)) {
     return NextResponse.json({ error: "Webhook Endpoint URL must be a public https:// URL." }, { status: 400 });
+  }
+  if (platform === "custom_llm_endpoint") {
+    const ssrf = await endpointUrlError(validation.normalized.endpoint_url);
+    if (ssrf) return NextResponse.json({ error: ssrf }, { status: 400 });
   }
 
   let verifyDetail = "Saved in dry-run mode (no live API call made).";
@@ -269,7 +290,10 @@ export async function POST(request: Request) {
     .select()
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    const what = mode === "live" ? `${platform} verified (${verifyDetail})` : `${platform} credentials are valid`;
+    return NextResponse.json({ error: formatServiceRoleError(error.message, what) }, { status: 500 });
+  }
 
   return NextResponse.json({
     verified: mode === "live",

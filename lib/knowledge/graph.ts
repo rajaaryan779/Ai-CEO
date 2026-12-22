@@ -63,7 +63,7 @@ export async function extractGraph(params: {
   title: string;
   scopeKey: string;
   chunks: Chunk[];
-}): Promise<{ entities: number; relations: number; failedGroups: number }> {
+}): Promise<{ entities: number; relations: number; failedGroups: number; stale?: true }> {
   const { businessId, documentId, title, scopeKey, chunks } = params;
   if (!chunks.length) return { entities: 0, relations: 0, failedGroups: 0 };
   const supabase = getSupabase();
@@ -154,7 +154,7 @@ export async function extractGraph(params: {
     .from("document_chunks")
     .select("id", { count: "exact", head: true })
     .in("id", chunks.map((c) => c.id));
-  if (live !== chunks.length) return { entities: 0, relations: 0, failedGroups: 0 };
+  if (live !== chunks.length) return { entities: 0, relations: 0, failedGroups: 0, stale: true };
 
   const vectors = await embedTexts(rows.map((r) => `${r.name}: ${r.description}`.slice(0, 1500)));
   const { data: saved, error: upErr } = await supabase
@@ -167,6 +167,9 @@ export async function extractGraph(params: {
   const mentions = keys.flatMap((k) => [...merged.get(k)!.chunkIds].map((chunk_id) => ({ entity_id: idOf.get(k)!, chunk_id }))).filter((m) => m.entity_id);
   if (mentions.length) {
     const { error } = await supabase.from("kg_mentions").upsert(mentions, { onConflict: "entity_id,chunk_id", ignoreDuplicates: true });
+    // Chunks deleted after the liveness check above (a reindex mid-build): this
+    // build is stale, and the fresh one it queued will write the graph.
+    if (error?.code === "23503" && /chunk_id/.test(error.message)) return { entities: 0, relations: 0, failedGroups: 0, stale: true };
     if (error) throw new Error(`graph mention save failed: ${error.message}`);
   }
 

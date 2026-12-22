@@ -77,7 +77,7 @@ export function withCallToAction(html: string, opts: { site: string; productUrl?
     ? `<a href="${opts.productUrl}">See the ${opts.productName ?? "solution"} and its demo</a>, or `
     : "";
   return (
-    `${html.trim()}\n<h2>Ready to launch?</h2>\n` +
+    `${html.trim()}\n<h2>Start your project</h2>\n` +
     `<p>${product}<a href="${contact}">book a free 30-minute discovery call</a> to talk through your idea, timeline and budget. No obligation.</p>`
   );
 }

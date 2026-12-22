@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getServiceSupabase } from "@/lib/supabase/admin";
-import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
-import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
-import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
+import { resolveRequestKey } from "@/lib/marketing/request-key";
+import { providerErrorMessage } from "@/lib/agents/provider-error";
 
 const TestSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -33,44 +31,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Invalid test payload" }, { status: 400 });
   }
 
-  let apiKey = parsed.data.api_key ?? "";
-  let endpointUrl = parsed.data.endpoint_url ?? "";
   const { provider, model_id: modelId, bot_id: botId } = parsed.data;
-
-  if ((!apiKey || (!endpointUrl && provider === "custom")) && botId) {
-    try {
-      const business = await getPrimaryBusiness();
-      if (business) {
-        const svc = getServiceSupabase();
-        const { data } = await svc
-          .from("bot_secrets")
-          .select("api_key_secret, endpoint_url")
-          .eq("business_id", business.id)
-          .eq("bot_id", normalizeSecretLookupKey(botId))
-          .maybeSingle();
-        if (data) {
-          if (!apiKey && data.api_key_secret) apiKey = String(data.api_key_secret);
-          if (!endpointUrl && data.endpoint_url) endpointUrl = String(data.endpoint_url);
-        }
-      }
-    } catch {
-      // ignore if service role is unavailable
-    }
-    if (!apiKey || (!endpointUrl && provider === "custom")) {
-      try {
-        const business = await getPrimaryBusiness();
-        if (business) {
-          const local = getLocalSecret(business.id, normalizeSecretLookupKey(botId));
-          if (local) {
-            if (!apiKey) apiKey = local.api_key_secret;
-            if (!endpointUrl && local.endpoint_url) endpointUrl = local.endpoint_url;
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }
+  // A saved key (bot_id) is only sent to its saved endpoint; caller URLs are SSRF-checked.
+  const key = await resolveRequestKey({ provider, apiKey: parsed.data.api_key, endpointUrl: parsed.data.endpoint_url, botId });
+  if (!key.ok) return NextResponse.json({ ok: false, error: key.error }, { status: key.status });
+  const { apiKey, endpointUrl } = key;
 
   if (!apiKey && provider !== "custom") {
     return NextResponse.json({ ok: false, error: "Enter or save an API key first to test." }, { status: 400 });
@@ -113,14 +78,14 @@ export async function POST(request: Request) {
         headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(8_000),
+        redirect: "error",
       });
 
       if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
         return NextResponse.json({
           ok: false,
           latency_ms: Date.now() - started,
-          error: errJson.error?.message ?? errJson.message ?? `Model check returned HTTP ${res.status}`,
+          error: providerErrorMessage(await res.json().catch(() => ({})), "Model check", res.status),
         });
       }
     } catch (err) {
@@ -129,20 +94,6 @@ export async function POST(request: Request) {
         latency_ms: Date.now() - started,
         error: err instanceof Error ? err.message : "Model ping failed",
       });
-    }
-  }
-
-  if (modelId && botId) {
-    try {
-      const business = await getPrimaryBusiness();
-      if (business) {
-        patchLocalSecretMeta(business.id, normalizeSecretLookupKey(botId), {
-          model_id: modelId,
-          endpoint_url: endpointUrl || undefined,
-        });
-      }
-    } catch {
-      // ignore
     }
   }
 

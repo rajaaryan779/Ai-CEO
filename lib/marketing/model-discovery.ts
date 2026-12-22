@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { endpointUrlError } from "./endpoint-guard.ts";
 
 export type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "nvidia" | "deepseek" | "custom";
 
@@ -216,6 +217,11 @@ export async function discoverModels(input: {
     return { ok: false, provider, endpoint_url: input.endpointUrl ?? "", source: "fallback", models: fallback, error: urlCheck.error };
   }
 
+  const ssrfError = await endpointUrlError(urlCheck.url);
+  if (ssrfError) {
+    return { ok: false, provider, endpoint_url: urlCheck.url, source: "fallback", models: fallback, error: ssrfError };
+  }
+
   const baseUrl = urlCheck.url || DEFAULT_BASE_URLS[provider];
   if (provider === "custom" && !baseUrl) {
     return {
@@ -249,7 +255,8 @@ export async function discoverModels(input: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { headers, signal: controller.signal });
+      // redirect "error": a validated public host must not bounce the key to a private one.
+      const res = await fetch(url, { headers, signal: controller.signal, redirect: "error" });
       if (!res.ok) {
         lastError = `HTTP ${res.status} from ${new URL(url).pathname}`;
         if (res.status === 404 && urls.length > 1) continue;

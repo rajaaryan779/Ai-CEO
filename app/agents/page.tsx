@@ -66,6 +66,7 @@ export default async function AgentsPage(props: PageProps<"/agents">) {
       .from("outcomes")
       .select("score, created_at, tasks!inner(agent, objectives!inner(business_id))")
       .eq("tasks.objectives.business_id", business.id)
+      .or("expected_effect->>kind.is.null,expected_effect->>kind.neq.tool_run") // accuracy = predictions only, not pass/fail tool runs
       .order("created_at", { ascending: true }),
     supabase
       .from("events")

@@ -143,7 +143,11 @@ export async function cancelCampaign(id: string) {
     .in("status", ["draft", "approved"])
     .select()
     .maybeSingle();
-  if (!c) throw new CampaignError(409, "only a draft or running campaign can be cancelled");
+  if (!c) {
+    const { data: exists } = await supabase.from("campaigns").select("id").eq("id", id).maybeSingle();
+    if (!exists) throw new CampaignError(404, "campaign not found");
+    throw new CampaignError(409, "only a draft or running campaign can be cancelled");
+  }
 
   const { data: objectives } = await supabase.from("objectives").select("id").eq("campaign_id", id);
   const ids = (objectives ?? []).map((o) => o.id);

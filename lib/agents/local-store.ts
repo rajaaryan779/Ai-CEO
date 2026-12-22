@@ -46,23 +46,51 @@ type StoreData = {
 const STORE_DIR = path.join(process.cwd(), ".local-data");
 const STORE_PATH = path.join(STORE_DIR, "agent-store.json");
 
+// Every function here reads, mutates and writes synchronously, so calls in one process
+// cannot interleave. A missing file is an empty store; an unreadable one throws, because
+// treating it as empty would let the next write erase the only copy of saved API keys.
 function readStore(): StoreData {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(STORE_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoreData>;
-    return {
-      secrets: parsed.secrets ?? {},
-      messages: parsed.messages ?? {},
-      sessions: parsed.sessions ?? {},
-    };
-  } catch {
-    return { secrets: {}, messages: {}, sessions: {} };
+    raw = fs.readFileSync(STORE_PATH, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { secrets: {}, messages: {}, sessions: {} };
+    throw err;
   }
+  let parsed: Partial<StoreData>;
+  try {
+    parsed = JSON.parse(raw) as Partial<StoreData>;
+  } catch (err) {
+    throw new Error(
+      `.local-data/agent-store.json is not valid JSON (${err instanceof Error ? err.message : String(err)}); fix or restore it — refusing to overwrite.`,
+    );
+  }
+  return {
+    secrets: parsed.secrets ?? {},
+    messages: parsed.messages ?? {},
+    sessions: parsed.sessions ?? {},
+  };
 }
 
+// Write a temp file then rename over the store, so a crash mid-write never leaves a
+// truncated file. Windows can briefly refuse the rename while another reader holds it.
 function writeStore(data: StoreData) {
   fs.mkdirSync(STORE_DIR, { recursive: true });
-  fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf8");
+  const tmp = `${STORE_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, STORE_PATH);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+    }
+  }
 }
 
 function secretKey(businessId: string, botId: string) {

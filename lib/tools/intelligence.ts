@@ -4,7 +4,7 @@ import { hasContentChanged } from "@/lib/intelligence/competitors";
 import { rankMarketGaps, type MarketGapInput } from "@/lib/intelligence/odi";
 import { webSearch } from "@/lib/intelligence/web-search";
 import { crawlWebsite, isPublicHttpsUrl, type CrawledPage } from "@/lib/intelligence/crawler";
-import { saveDeliverableFiles } from "@/lib/intelligence/deliverables";
+import { saveDeliverableFile } from "@/lib/intelligence/deliverables";
 import {
   competitorFactsForModel,
   competitorReportMarkdown,
@@ -17,6 +17,7 @@ import { hostOf } from "@/lib/intelligence/competitor-analysis";
 import { generateJsonForAgent, generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { z } from "zod";
 import { ingestDocument } from "@/lib/knowledge/ingest";
+import { isCitableSource } from "@/lib/marketing/claims";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
 
@@ -158,6 +159,8 @@ function headingsOf(snapshot: string | null | undefined): string[] {
 }
 
 const MAX_MONITORED = 10;
+// Independent B2B/consumer review sites (host, without www.).
+const REVIEW_PLATFORM = /(^|\.)(g2\.com|capterra\.[a-z.]+|trustpilot\.com|clutch\.co|goodfirms\.co|getapp\.com|softwareadvice\.com|trustradius\.com|sitejabber\.com|gartner\.com)$/;
 
 export const intelligenceTools = {
   async ingest_product_surface(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
@@ -216,7 +219,7 @@ export const intelligenceTools = {
       return {
         status: "ok",
         summary: `Checked ${results.length} tracked competitor(s): ${changed} changed, ${results.length - changed - failed} unchanged${failed ? `, ${failed} unreachable` : ""}`,
-        data: { competitors: results },
+        data: { changed: changed > 0, competitors: results },
       };
     }
     const url = urlParam || `https://${domain}/`;
@@ -339,7 +342,7 @@ export const intelligenceTools = {
 
     const title = `Competitor Analysis: ${keyword || analysis.competitors.map((c) => c.domain).join(", ")}`.slice(0, 140);
     const doc = await saveDocument(businessId, { title, kind: "playbook", body: markdown.slice(0, 40_000) });
-    const files = saveDeliverableFiles({ slug: `competitor-analysis-${keyword || hostOf(analysis.competitors[0]?.url ?? "report")}`, title, markdown, jsonData: analysis as unknown as Record<string, unknown> });
+    const files = [saveDeliverableFile({ format: params.format, slug: `competitor-analysis-${keyword || hostOf(analysis.competitors[0]?.url ?? "report")}`, title, markdown, jsonData: analysis })];
 
     const crawled = analysis.competitors.filter((c) => c.status === "ok").length;
     return {
@@ -373,19 +376,27 @@ export const intelligenceTools = {
       .flatMap((b) => b.results)
       .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
       .slice(0, 15)
-      .map((r) => ({ source: hostOf(r.url), url: r.url, title: r.title, snippet: r.snippet }));
+      .map((r) => ({ source: hostOf(r.url), url: r.url, title: r.title, snippet: r.snippet, review_platform: REVIEW_PLATFORM.test(hostOf(r.url)) }));
+    // Only independent review sites count as reviews; the vendor's own testimonials,
+    // social pages and app-store listings are "other mentions".
+    const reviews = evidence.filter((e) => e.review_platform);
+    const limitations = [
+      ...(reviews.length ? [] : ["no review-platform page (G2, Capterra, Trustpilot, Clutch, GoodFirms...) was found"]),
+      ...(themes.length ? [] : ["no themes were given or extracted: the snippets are unanalysed evidence"]),
+    ];
 
-    await getSupabase().from("events").insert({
+    const { error } = await getSupabase().from("events").insert({
       business_id: businessId,
-      task_id: taskId,
+      task_id: UUID_RE.test(taskId) ? taskId : null,
       agent: "marketing",
       type: "market_reviews_mined",
-      payload: { competitor_name: competitor, themes, evidence, bot_id: BOT_ID },
+      payload: { competitor_name: competitor, themes, evidence, limitations, bot_id: BOT_ID },
     });
+    if (error) throw new Error(`could not save review evidence: ${error.message}`);
     return {
       status: "ok",
-      summary: `Collected ${evidence.length} review source(s)${themes.length ? ` and ${themes.length} theme(s)` : ""} for ${competitor}`,
-      data: { competitor, themes, evidence },
+      summary: `Collected ${reviews.length} review-platform source(s) and ${evidence.length - reviews.length} other mention(s)${themes.length ? ` and ${themes.length} theme(s)` : ""} for ${competitor}${limitations.length ? `. Limitations: ${limitations.join("; ")}` : ""}`,
+      data: { competitor, themes, evidence, review_sources: reviews.length, other_mentions: evidence.length - reviews.length, limitations },
     };
   },
 
@@ -438,6 +449,7 @@ export const intelligenceTools = {
     let title = String(params.title ?? "Messaging house").trim();
     let body = String(params.body ?? "").trim();
     let claimsInput: unknown = params.claims;
+    let evidenceText: string | null = null;
     const supabase = getSupabase();
 
     if (!body) {
@@ -464,37 +476,55 @@ export const intelligenceTools = {
       );
       title = draft.title;
       body = draft.body;
-      // Keep only claims whose source actually appears in the evidence.
-      claimsInput = draft.claims.filter((c) => c.source_ref.trim().length > 3 && evidence.includes(c.source_ref.trim()));
+      evidenceText = evidence;
+      claimsInput = draft.claims;
     }
 
-    const { data: latest } = await supabase
-      .from("documents")
-      .select("version")
-      .eq("business_id", businessId)
-      .eq("kind", "messaging")
-      .order("version", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const version = (latest?.version ?? 0) + 1;
-    const doc = await saveDocument(businessId, { title, kind: "messaging", body, version });
+    const [{ data: latest }, { data: titled }] = await Promise.all([
+      supabase
+        .from("documents")
+        .select("version")
+        .eq("business_id", businessId)
+        .eq("kind", "messaging")
+        .order("version", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase.from("documents").select("title").eq("business_id", businessId).limit(1000),
+    ]);
+    const docTitles = (titled ?? []).map((d) => String(d.title));
+    // Keep only claims citing a URL from the evidence or a saved document's title
+    // (a caller-supplied claim has no evidence text, so its own URL stands in).
+    const claims = (Array.isArray(claimsInput) ? (claimsInput as Array<{ claim_text?: unknown; metric_value?: unknown; source_ref?: unknown }>) : [])
+      .map((c) => ({ text: String(c?.claim_text ?? "").trim(), metric: c?.metric_value ? String(c.metric_value) : null, source: String(c?.source_ref ?? "").trim() }))
+      .filter((c) => c.text && c.source && isCitableSource(c.source, evidenceText ?? c.source, docTitles));
 
-    const claims = (Array.isArray(claimsInput) ? (claimsInput as Array<{ claim_text?: unknown; metric_value?: unknown; source_ref?: unknown }>) : []).filter(
-      (c) => String(c?.claim_text ?? "").trim() && String(c?.source_ref ?? "").trim(),
-    );
+    // The founder reviews the claims with the document; none count at the publish gate until it is approved.
+    const claimsSection = claims.length
+      ? `\n\n## Sourced claims (proposed, become active when this Messaging House is approved)\n${claims.map((c) => `- ${c.text}${c.metric ? ` [${c.metric}]` : ""} (source: ${c.source})`).join("\n")}`
+      : "";
+    const version = (latest?.version ?? 0) + 1;
+    const doc = await saveDocument(businessId, { title, kind: "messaging", body: body + claimsSection, version });
+
+    let claimsNote = "";
     if (claims.length) {
       const { error } = await supabase.from("claims_library").insert(
         claims.map((c) => ({
           business_id: businessId,
-          claim_text: String(c.claim_text),
-          metric_value: c.metric_value ? String(c.metric_value) : null,
-          source_ref: String(c.source_ref),
-          status: "active",
+          claim_text: c.text,
+          metric_value: c.metric,
+          source_ref: c.source,
+          status: "proposed",
+          document_id: doc.id,
         })),
       );
-      if (error) throw new Error(`saved Messaging House v${version} but not its claims: ${error.message}`);
+      // Without the migration a claim could only be saved as active, which is exactly what must not happen.
+      if (error) claimsNote = `; claims are listed in the document but not saved (apply supabase/migrations/20261219020000_claims_proposed.sql): ${error.message}`;
     }
-    return { status: "ok", summary: `Proposed Messaging House v${version} (${claims.length} sourced claims)`, data: { document_id: doc.id, version } };
+    return {
+      status: "ok",
+      summary: `Proposed Messaging House v${version} with ${claims.length} sourced claim(s), awaiting founder approval${claimsNote}`,
+      data: { document_id: doc.id, version, proposed_claims: claims.length, claims_saved: claims.length > 0 && !claimsNote },
+    };
   },
 
   async define_kpi_tree(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
@@ -597,16 +627,17 @@ export const intelligenceTools = {
     const markdown = synthesized ? `# Deep Research: ${topic}\n\n${synthesized}\n\n---\n\n## Evidence\n\n${rawEvidence}` : `# Deep Research: ${topic}\n\n${rawEvidence}`;
 
     const doc = await saveDocument(businessId, { title: `Deep Research: ${topic.slice(0, 100)}`, kind: "playbook", body: markdown.slice(0, 40_000) });
-    const files = saveDeliverableFiles({
+    const files = [saveDeliverableFile({
+      format: params.format,
       slug: topic,
       title: `Deep Research: ${topic}`,
       markdown,
       jsonData: { topic, crawled_urls: crawlTargets, crawls, search_results: allResults.slice(0, 15) },
-    });
+    })];
 
     return {
       status: "ok",
-      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawls.length} sites crawled${synthesized ? "" : `, raw evidence only: write-up failed because ${synthError ?? "no model is reachable"}`}, ${files.length} files saved)`,
+      summary: `Completed deep research on "${topic}" (${allResults.length} search results, ${crawls.length} sites crawled${synthesized ? "" : `, raw evidence only: write-up failed because ${synthError ?? "no model is reachable"}`}, saved as ${files[0].filename})`,
       data: { topic, document_id: doc.id, search_count: allResults.length, crawled_urls: crawlTargets, files },
     };
   },

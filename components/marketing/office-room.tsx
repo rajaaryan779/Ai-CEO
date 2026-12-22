@@ -86,7 +86,7 @@ export function OfficeRoom({
                 <p className="text-[11px] tabular-nums text-muted-foreground">
                   {bot.credit_cap_usd !== null
                     ? `$${bot.credit_spent_usd.toFixed(2)} / $${bot.credit_cap_usd.toFixed(2)}`
-                    : bot.model_tier}
+                    : bot.effective_model}
                 </p>
               </div>
             </button>

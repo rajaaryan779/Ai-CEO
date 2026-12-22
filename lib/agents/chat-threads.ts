@@ -162,13 +162,13 @@ export async function listChatThreads(businessId: string, agentKey: string): Pro
   return threads.sort((a, b) => (a.active === b.active ? b.updated_at.localeCompare(a.updated_at) : a.active ? -1 : 1));
 }
 
-/** Newest `limit` messages of one thread, oldest first. */
+/** Newest `limit` messages of one thread, oldest first; "not_found" for an unknown thread. */
 export async function loadThreadMessages(
   businessId: string,
   agentKey: string,
   threadId: string,
   limit = 200,
-): Promise<ThreadMessage[] | null> {
+): Promise<ThreadMessage[] | null | "not_found"> {
   const supabase = getSupabase();
   let query = supabase
     .from("agent_messages")
@@ -181,7 +181,7 @@ export async function loadThreadMessages(
     const sessions = await loadSessions(businessId, agentKey);
     if (!sessions) return null;
     const ids = groupIntoThreads(sessions).get(threadId)?.map((s) => s.id);
-    if (!ids?.length) return [];
+    if (!ids?.length) return "not_found";
     query = query.in("session_id", ids);
   }
   const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);

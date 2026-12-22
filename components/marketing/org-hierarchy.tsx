@@ -100,7 +100,7 @@ export function OrgHierarchy({
               <p className="text-xs text-muted-foreground">{bot.role_summary}</p>
 
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
-                <span>Model: {bot.model_tier}</span>
+                <span>Model: {bot.effective_model}</span>
                 <span>·</span>
                 <span>Done: {bot.task_counts.done}</span>
                 <span>·</span>

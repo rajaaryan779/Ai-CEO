@@ -275,6 +275,11 @@ export function AgentAssetsPanel({
                             {doc.format?.toUpperCase() ?? "Download"}
                           </a>
                         )}
+                        {doc.download_url && doc.format === "md" && (["word", "html"] as const).map((as) => (
+                          <a key={as} href={`${doc.download_url}&as=${as}`} download className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                            {as === "word" ? "Word" : "HTML"}
+                          </a>
+                        ))}
                         {allowAskAgent && (
                           <Button
                             type="button"

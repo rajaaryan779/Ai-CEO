@@ -3,6 +3,9 @@ import { evaluateRules, type PolicyDecision, type Rule } from "@/lib/policy/rule
 import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { textOfArgs, type McpPermission } from "@/lib/mcp/names";
 import { validateClaims, type ClaimRecord } from "@/lib/marketing/claims";
+import { internalLinks } from "@/lib/marketing/seo";
+import { articleGateProblems } from "@/lib/seo/readiness";
+import { parseProfile } from "@/lib/company/profile";
 
 export type { PolicyDecision };
 
@@ -32,7 +35,7 @@ export async function checkPolicy(
   const { data: item } = contentId
     ? await supabase
         .from("content_items")
-        .select("id, title, body")
+        .select("id, kind, title, body, seo")
         .eq("id", contentId)
         .eq("business_id", businessId)
         .maybeSingle()
@@ -66,6 +69,22 @@ export async function checkPolicy(
         if (check.expired.length) parts.push(`expired claims: ${check.expired.join(", ")}`);
         decision = { decision: "deny", reason: `publish gate blocked (${parts.join("; ")})` };
       }
+    }
+  }
+  // An article must link into our own site and not repeat its keyword to death.
+  if (item?.kind === "article" && decision.decision !== "deny") {
+    const { data: business } = await supabase.from("businesses").select("profile").eq("id", businessId).maybeSingle();
+    const profile = parseProfile(business?.profile);
+    const website = profile.ok ? profile.profile.website : undefined;
+    if (website) {
+      const body = String(item.body ?? "");
+      const keyword = (item.seo as { focus_keyword?: unknown } | null)?.focus_keyword;
+      const problems = articleGateProblems({
+        internalLinks: new Set(internalLinks(body, website)).size,
+        text: body.replace(/<[^>]+>/g, " "),
+        keyword: typeof keyword === "string" ? keyword : undefined,
+      });
+      if (problems.length) decision = { decision: "deny", reason: `publish gate blocked (${problems.join("; ")})` };
     }
   }
   if (!isPublic) return decision;

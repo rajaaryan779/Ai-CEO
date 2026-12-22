@@ -1,4 +1,9 @@
-@import "tailwindcss";
+/* Look for class names only where they are used. By default Tailwind also reads docs/ and the
+   21 MB in graphify-out/, and rebuilds the styles whenever one of those files changes. */
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
+@source "../lib";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 

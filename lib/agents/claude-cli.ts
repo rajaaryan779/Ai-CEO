@@ -66,11 +66,22 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
   };
 }
 
+// A hung CLI (expired login prompt, network stall) would otherwise wedge a task in "running".
+const CLI_TIMEOUT_MS = Number(process.env.CLAUDE_CLI_TIMEOUT_MS) || 300_000;
+
 async function runClaude(prompt: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], { maxBuffer: 10 * 1024 * 1024 }));
+    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: CLI_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    }));
   } catch (err) {
+    const e = err as { killed?: boolean; code?: unknown };
+    if (e.killed && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      throw new Error(`claude -p timed out after ${Math.round(CLI_TIMEOUT_MS / 1000)}s and was killed`);
+    }
     // A non-zero exit's message repeats the whole prompt; report the CLI's own error instead.
     const out = (err as { stdout?: string }).stdout ?? "";
     let reason = "";

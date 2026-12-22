@@ -63,6 +63,7 @@ import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { eventSummary } from "@/lib/event-summary";
 
 // For these, a rise is bad news.
 const LOWER_IS_BETTER = new Set<string>([]);
@@ -405,6 +406,11 @@ export default async function Home() {
                           <p className="text-xs text-muted-foreground">
                             Google shows: <span className="text-foreground">{a.draft.seo.seo_title}</span> · {a.draft.seo.meta_description}{" "}
                             · /{a.draft.seo.slug}
+                          </p>
+                        )}
+                        {a.draft.kind === "article" && typeof a.draft.seo?.geo_score === "number" && (
+                          <p className="text-xs text-muted-foreground">
+                            GEO {a.draft.seo.geo_score}/100 · AEO {a.draft.seo.aeo_score}/100
                           </p>
                         )}
                         <p className="whitespace-pre-wrap">{a.draft.kind === "article" ? htmlToText(a.draft.body) : a.draft.body}</p>
@@ -751,8 +757,13 @@ function EventTable({ events }: { events: Event[] }) {
                     {e.type.replaceAll("_", " ")}
                   </span>
                 </TableCell>
-                <TableCell className="max-w-xs truncate text-muted-foreground">
-                  {JSON.stringify(e.payload)}
+                <TableCell className="max-w-md whitespace-normal text-muted-foreground">
+                  <details>
+                    <summary className="cursor-pointer">{eventSummary(e.payload) || "No details"}</summary>
+                    <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+                      {JSON.stringify(e.payload, null, 2)}
+                    </pre>
+                  </details>
                 </TableCell>
                 <TableCell className="text-muted-foreground">
                   {new Date(e.created_at).toLocaleString()}

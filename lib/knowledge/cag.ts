@@ -7,6 +7,9 @@ import { Lru } from "@/lib/knowledge/core";
 import { corpusVersion, resolveScopes } from "@/lib/knowledge/retrieve";
 
 const PACK_KINDS = ["messaging", "brand", "policy", "pricing"];
+// The Messaging House is founder-approved: a draft (approved_at empty) never
+// reaches an agent's prompt. Other kinds are unaffected.
+const APPROVED_MESSAGING_ONLY = "kind.neq.messaging,approved_at.not.is.null";
 const MAX_PACK = 4000;
 const DOC_BUDGET = 2600;
 const cache = new Lru<string>(100, 60 * 60_000);
@@ -60,6 +63,7 @@ export async function knowledgePack({
       .select("title, kind, body")
       .eq("business_id", businessId)
       .in("kind", PACK_KINDS)
+      .or(APPROVED_MESSAGING_ONLY)
       .order("updated_at", { ascending: false })
       .limit(6);
     docs = (data ?? []) as PackDoc[];
@@ -71,6 +75,7 @@ export async function knowledgePack({
         .eq("business_id", businessId)
         .in("scope_key", scopes)
         .in("kind", PACK_KINDS)
+        .or(APPROVED_MESSAGING_ONLY)
         .order("approved_at", { ascending: false, nullsFirst: false })
         .order("updated_at", { ascending: false })
         .limit(8),

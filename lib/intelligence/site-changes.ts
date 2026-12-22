@@ -8,11 +8,27 @@ export const MAX_SITEMAP_URLS = 50_000;
 
 export type SitemapEntry = { loc: string; lastmod?: string; title?: string };
 
+// When the earlier read was cut short, a URL missing from it is not proof of a
+// new page. Keep only the unseen URLs the site itself dates on or after that day.
+export function trustedEntries(prev: Record<string, string>, since: string, entries: SitemapEntry[]): SitemapEntry[] {
+  return entries.filter((e) => e.loc in prev || (e.lastmod ?? "").slice(0, 10) >= since.slice(0, 10));
+}
+
+// A gzipped sitemap may not inflate past this (a small hostile .gz can expand to gigabytes).
+export const MAX_SITEMAP_INFLATED_BYTES = 100 * 1024 * 1024;
+
 // Gzipped sitemaps (.xml.gz, or any body starting with the gzip magic bytes)
 // are inflated; everything else is read as UTF-8.
-export function decodeSitemapBytes(bytes: Uint8Array): string {
+export function decodeSitemapBytes(bytes: Uint8Array, maxInflated = MAX_SITEMAP_INFLATED_BYTES): string {
   const buf = Buffer.from(bytes);
-  if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) return gunzipSync(buf).toString("utf8");
+  if (buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+    try {
+      return gunzipSync(buf, { maxOutputLength: maxInflated }).toString("utf8");
+    } catch (err) {
+      if (err instanceof RangeError) throw new Error(`gzipped sitemap inflates to more than ${Math.round(maxInflated / 1024 / 1024)} MB; skipped`);
+      throw err;
+    }
+  }
   return buf.toString("utf8");
 }
 
@@ -76,7 +92,9 @@ export type SitemapDiff = {
 };
 
 // prev: normalized loc -> lastmod ("" when none), as stored in the last snapshot.
-export function diffSitemaps(prev: Record<string, string>, next: SitemapEntry[]): SitemapDiff {
+// complete=false (a sitemap file failed or the URL cap was hit): a URL missing from
+// `next` may just be unread, so nothing is reported as removed.
+export function diffSitemaps(prev: Record<string, string>, next: SitemapEntry[], complete = true): SitemapDiff {
   const nextMap = sitemapMap(next);
   const diff: SitemapDiff = { added: [], removed: [], updated: [], by_section: {} };
   const bump = (loc: string, k: "added" | "removed" | "updated") => {
@@ -89,8 +107,17 @@ export function diffSitemaps(prev: Record<string, string>, next: SitemapEntry[])
     if (!(loc in prev)) bump(loc, "added");
     else if (lastmod && prev[loc] && lastmod !== prev[loc]) bump(loc, "updated");
   }
-  for (const loc of Object.keys(prev)) if (!(loc in nextMap)) bump(loc, "removed");
+  if (complete) for (const loc of Object.keys(prev)) if (!(loc in nextMap)) bump(loc, "removed");
   return diff;
+}
+
+// URLs to store as the next baseline. After an incomplete read the previous
+// URLs are carried forward, so the unread part is neither "removed" now nor
+// "new" on the next complete run.
+export function nextSitemapSnapshot(prev: Record<string, string> | null, next: SitemapEntry[], complete: boolean): Record<string, string> {
+  const nextMap = sitemapMap(next);
+  if (complete || !prev) return nextMap;
+  return Object.fromEntries(Object.entries({ ...prev, ...nextMap }).slice(0, MAX_SITEMAP_URLS));
 }
 
 export function sitemapMap(entries: SitemapEntry[]): Record<string, string> {
@@ -167,8 +194,12 @@ export function contentGaps(
       agg.set(term, g);
     }
   }
-  return [...agg.values()]
-    .filter((g) => g.competitors.length >= min && g.competitor_freq >= 2)
+  const kept = [...agg.values()].filter((g) => g.competitors.length >= min && g.competitor_freq >= 2);
+  // A single word is noise ("south", "wash") when it is short or only part of a
+  // listed two-word topic ("south africa", "car wash").
+  const bigramWords = new Set(kept.filter((g) => g.term.includes(" ")).flatMap((g) => g.term.split(" ")));
+  return kept
+    .filter((g) => g.term.includes(" ") || (g.term.length >= 4 && !bigramWords.has(g.term)))
     .sort(
       (a, b) =>
         b.competitors.length - a.competitors.length ||
