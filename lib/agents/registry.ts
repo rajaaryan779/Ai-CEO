@@ -2,6 +2,7 @@ import { marketingTools } from "@/lib/tools/marketing";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { intelligenceSignalTools } from "@/lib/tools/intelligence-signals";
 import { salesTools } from "@/lib/tools/sales";
+import { report_meta_ads } from "@/lib/tools/meta-ads";
 
 type ToolResult = { status: "ok"; summary: string; data: Record<string, unknown> };
 // Which business and task a tool runs for, so it can save what it makes.
@@ -16,7 +17,8 @@ export type DepartmentDef = {
   role: string;
   // public: puts words in front of people outside the company, so the "public"
   // rule scope and the publish gate apply (docs/departments/marketing.md §7).
-  tools: Record<string, { params: string; run: ToolFn; public?: true }>;
+  // reportOnly: reads and reports, changes nothing, so no KPI effect is simulated for it.
+  tools: Record<string, { params: string; run: ToolFn; public?: true; reportOnly?: true }>;
   // Writes things customers read, so it always gets the brand guide, not just search matches.
   customerFacing?: boolean;
 };
@@ -145,6 +147,12 @@ export const REGISTRY = {
         params:
           "{url or domain, name?} or {ats: greenhouse|lever|ashby, token} to read a company's open roles from its public job board: counts by department and location, remote share, AI/sales/enterprise keyword hits, and roles opened/closed since the last check. Says so when no public board is found",
         run: intelligenceSignalTools.hiring_signals,
+      },
+      report_meta_ads: {
+        params:
+          "{} to report the last 7 full days of Meta (Facebook and Instagram) ad results against the 7 days before. Read-only: it cannot change ads",
+        run: report_meta_ads,
+        reportOnly: true,
       },
     },
   },

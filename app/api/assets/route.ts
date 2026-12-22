@@ -112,7 +112,7 @@ export async function GET(request: Request) {
       title: file.filename,
       kind: `file:${file.format}`,
       department: "marketing",
-      agent_key: "marketing:intel",
+      agent_key: file.filename.includes("meta-ads-report") ? "marketing:analytics" : "marketing:intel",
       excerpt: `Stored ${file.format.toUpperCase()} deliverable (${(file.size_bytes / 1024).toFixed(1)} KB)`,
       download_url: file.download_url,
       format: file.format,

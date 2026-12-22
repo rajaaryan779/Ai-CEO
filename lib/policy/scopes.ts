@@ -26,6 +26,15 @@ export const PUBLIC_TOOLS = new Set(
   ),
 );
 
+// Tools that only read and report (registry `reportOnly: true`), see lib/agents/after-run.ts.
+export const REPORT_ONLY_TOOLS = new Set(
+  DEPARTMENT_IDS.flatMap((id) =>
+    Object.entries(departmentDef(id).tools)
+      .filter(([, t]) => t.reportOnly)
+      .map(([tool]) => tool),
+  ),
+);
+
 // What a rule can apply to: everyone, public content, one department, or one tool.
 export const SCOPE_GROUPS = [
   { label: "Everyone", options: [{ value: "*", label: "Every agent and tool" }] },

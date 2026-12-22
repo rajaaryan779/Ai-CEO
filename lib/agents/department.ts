@@ -5,6 +5,7 @@ import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { type UsageCallback } from "@/lib/agents/claude-cli";
 import { generateJsonForAgent, resolveAgentModelConfig, type ResolvedAgentModel } from "@/lib/agents/llm-adapter";
 import { evaluateTask } from "@/lib/agents/evaluator";
+import { afterRunEffects } from "@/lib/agents/after-run";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
 import { knowledgePack } from "@/lib/knowledge/cag";
@@ -12,7 +13,7 @@ import { notify } from "@/lib/notify";
 import { supervisorOf, teamFor } from "@/lib/team";
 import { actionSchema } from "@/lib/agents/schemas";
 import { DEPARTMENT_IDS, departmentDef, type ToolFn } from "@/lib/agents/registry";
-import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
+import { PUBLIC_TOOLS, REPORT_ONLY_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
 import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
@@ -337,6 +338,19 @@ export async function runDeptTask(taskId: string) {
 
 type RunningTask = { id: string; agent: string; description: string; predicted_effect: unknown; bot_id?: string | null };
 
+// After a tool succeeds, straight away or once approved: score the outcome, then
+// report marketing work upwards. See lib/agents/after-run.ts for what is skipped.
+async function completeRun(task: RunningTask, businessId: string, tool: string, toolResult: Awaited<ReturnType<ToolFn>>) {
+  const { simulateKpi, shareResult } = afterRunEffects(REPORT_ONLY_TOOLS.has(tool), toolResult.data);
+  if (simulateKpi) await evaluateTask(businessId, task.id, task.agent, tool, task.predicted_effect);
+
+  if (task.agent === "marketing" && shareResult) {
+    const taggedBot = task.description.match(/\[bot:([a-z_]+)\]/)?.[1];
+    const fromBot = (typeof task.bot_id === "string" && task.bot_id) || taggedBot || botForTool(tool);
+    await reportMarketingCompletion(businessId, task.id, fromBot, tool, toolResult);
+  }
+}
+
 // Everything after the model's choice: record it, check policy (with the MCP
 // permission for a connected tool), then hold, deny or run it.
 export async function actOnChoice(
@@ -424,13 +438,7 @@ export async function actOnChoice(
     payload: toolResult,
   });
 
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
-
-  if (task.agent === "marketing") {
-    const taggedBot = task.description.match(/\[bot:([a-z_]+)\]/)?.[1];
-    const fromBot = (typeof task.bot_id === "string" && task.bot_id) || taggedBot || botForTool(action.tool);
-    await reportMarketingCompletion(businessId, taskId, fromBot, action.tool, toolResult);
-  }
+  await completeRun(task, businessId, action.tool, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult };
@@ -582,13 +590,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     payload: toolResult,
   });
 
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect);
-
-  if (task.agent === "marketing") {
-    const taggedBot = task.description.match(/\[bot:([a-z_]+)\]/)?.[1];
-    const fromBot = (typeof task.bot_id === "string" && task.bot_id) || taggedBot || botForTool(action.tool);
-    await reportMarketingCompletion(businessId, taskId, fromBot, action.tool, toolResult);
-  }
+  await completeRun(task, businessId, action.tool, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult };
