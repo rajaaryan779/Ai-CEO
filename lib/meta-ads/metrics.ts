@@ -30,7 +30,7 @@ export type Verdict = "tired" | "ok" | "too_new" | "inactive" | "unknown";
 export type Analysis = {
   account: Comparison | null;
   campaigns: Comparison[];
-  ads: { id: string; name: string; verdict: Verdict }[];
+  ads: (Comparison & { verdict: Verdict })[];
 };
 
 const SMALL_LEAD_COUNT = 10;
@@ -113,6 +113,6 @@ export function analyze(input: ReportInput, now: Date): Analysis {
   return {
     account: current.account || previous.account ? compareRows(current.account, previous.account) : null,
     campaigns: compareAll(current.campaigns, previous.campaigns),
-    ads: compareAll(current.ads, previous.ads).map((c) => ({ id: c.id, name: c.name, verdict: judgeAd(c, info.get(c.id), now) })),
+    ads: compareAll(current.ads, previous.ads).map((c) => ({ ...c, verdict: judgeAd(c, info.get(c.id), now) })),
   };
 }
