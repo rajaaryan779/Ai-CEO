@@ -7,7 +7,9 @@
 
 ---
 
-## Implementation Status (as of 2026-12-11)
+## Implementation Status (as of 2026-12-22)
+
+A read-only weekly report is built (`report_meta_ads`, see [`docs/meta-ads-reporting.md`](../meta-ads-reporting.md)). It has been tested with sample data only, not with a live account. The rest of this section is from 2026-12-11 and still describes everything else: launching ads, spend caps, CAPI, `meta_*` tables and the sync workflow are not built.
 
 Not built. This document is still a plan. What exists today is groundwork only:
 
