@@ -1,11 +1,11 @@
 # Meta Ads bot, version 1: read-only reporting
 
-**Status:** Draft, waiting for founder approval. No code has been written.
+**Status:** Approved by the founder on 2026-12-22. No code has been written.
 **Date:** 2026-12-22
 **Bot:** Meta Ads & Analytics Bot (`analytics` in `lib/marketing/bots.ts`)
 **Related:** `docs/marketing-growth/05-paid-acquisition-meta-ads.md`, `docs/superpowers/plans/phase-5-meta-ads-and-capi.md`
 
-Items marked **(proposal)** were filled in while writing this and have not been discussed yet.
+Items marked **(proposal)** were the writer's choices, approved with the document.
 
 ## 1. What it is for
 
@@ -67,6 +67,8 @@ What this suggests
 - Refresh the creative for "Demo offer".
 ```
 
+In the saved file these figures appear as a list, because the app's file export does not draw tables.
+
 The full report is saved as a downloadable file, the same way the Intelligence Bot saves its files. The task shows a short summary.
 
 ## 5. Rules
@@ -122,6 +124,8 @@ After a task finishes, the app does three things that would cause trouble here:
 | If the CEO agent predicted an effect, the app writes a **simulated KPI value** | Skipped for sample and live reports. Reading a report does not change a KPI. |
 | The summary goes to the CEO agent and is used in its next plan | Skipped for sample reports. Live reports are sent as normal. |
 | The result is handed to the next bot | Skipped for sample reports. Live reports are handed on as normal. |
+
+Two findings from planning: the same three steps also run after a person approves a held task, so the skips apply there too. The CFO agent counts any result field named `amount_usd` as a discount, so the report never uses that name.
 
 The sample report still appears on its own task and in the activity log, which are in the shared database. The label is in the summary text itself, so it shows wherever the summary does. Sample reports are not added to company knowledge.
 
