@@ -1,3 +1,5 @@
+import { isLive } from "../meta-ads/source.ts";
+
 export type BotModelTier = "haiku" | "sonnet" | "opus";
 export type BotWorkStatus = "working" | "awaiting" | "queued" | "idle" | "paused";
 export type BotDeskAnimation = "researching" | "typing" | "designing" | "scheduling" | "publishing" | "analyzing";
@@ -140,6 +142,12 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
 const TOOL_TO_BOT = new Map<string, string>();
 for (const bot of MARKETING_BOTS) {
   for (const t of bot.defaultTools) TOOL_TO_BOT.set(t, bot.id);
+}
+
+// Bots the CEO may assign work to: those with tools, and the ads bot only once a real
+// account is connected (its report fails without one, and sample results never reach the CEO).
+export function botsForCeo(env: Record<string, string | undefined>): MarketingBotDef[] {
+  return MARKETING_BOTS.filter((b) => b.defaultTools.length > 0 && (b.id !== "analytics" || isLive(env)));
 }
 
 // The bot that owns a built-in tool, or null for tools no bot owns (MCP tools).

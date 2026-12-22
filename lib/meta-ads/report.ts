@@ -80,7 +80,7 @@ function section<T>(heading: string, items: T[], line: (item: T) => string): str
 }
 
 // The figures, without dates: date numbers would let an invented figure pass the check below.
-function figures(a: Analysis, format: Format): string[] {
+function figures(a: Analysis, format: Format, nameOf: (c: { name: string }) => string): string[] {
   const tired = a.ads.filter((x) => x.verdict === "tired");
   const metricLine = (c: Comparison, [m, label]: [Metric, string]) => `${label} ${versus(m, c.metrics[m], format)}${small(c, m)}`;
   return [
@@ -100,20 +100,39 @@ function figures(a: Analysis, format: Format): string[] {
 
 const numbersIn = (s: string) => (s.match(/(?:\d[\d,]*)?\.?\d+/g) ?? []).map((n) => Number(n.replaceAll(",", "")));
 
-// Every number the model wrote must be one of the numbers it was given.
-export function narrativeIsGrounded(n: Narrative, facts: string): boolean {
+// Amounts that can't be matched against the results: words, and numerals such as a one-half sign.
+const UNCHECKABLE =
+  /\b(?:doubl|tripl|quadrupl|halv)\w*|\b(?:half|twice|thrice|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|millions?)\b|(?![0-9])\p{N}/iu;
+
+// Every number the model wrote must be one of the calculated figures. `facts` holds the figures
+// without names, because a name such as "50% off" is not a result. Quoting a whole name is fine.
+export function narrativeIsGrounded(n: Narrative, facts: string, names: string[] = []): boolean {
+  let text = [n.explanation, ...n.suggestions].join("\n");
+  for (const name of [...new Set(names)].filter((x) => /\p{L}/u.test(x)).sort((a, b) => b.length - a.length)) {
+    const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])`, "gu"), " ");
+  }
   const known = new Set(numbersIn(facts));
-  return numbersIn([n.explanation, ...n.suggestions].join("\n")).every((x) => known.has(x));
+  return !UNCHECKABLE.test(text) && numbersIn(text).every((x) => known.has(x));
 }
 
-async function explained(explain: Explain, facts: string): Promise<Narrative | null> {
+// The model's reply, which must be {"explanation": string, "suggestions": string[]}.
+export function parseNarrative(reply: string): Narrative {
+  const raw: unknown = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1));
+  const { explanation, suggestions } = (raw ?? {}) as Record<string, unknown>;
+  if (typeof explanation !== "string" || !Array.isArray(suggestions) || !suggestions.every((s) => typeof s === "string"))
+    throw new Error("the explanation is not in the expected shape");
+  return { explanation, suggestions };
+}
+
+async function explained(explain: Explain, facts: string, calculated: string, names: string[]): Promise<Narrative | null> {
   try {
     const raw = await explain(facts);
     const n = {
       explanation: oneLine(raw.explanation, 1200),
       suggestions: raw.suggestions.map((s) => oneLine(s, 300)).filter(Boolean).slice(0, 5),
     };
-    return n.explanation && narrativeIsGrounded(n, facts) ? n : null;
+    return n.explanation && narrativeIsGrounded(n, calculated, names) ? n : null;
   } catch {
     return null; // the figures are still worth showing
   }
@@ -146,9 +165,11 @@ export async function buildReport(opts: {
   const format = formatter(input.currency);
   const active = Boolean(analysis.account || analysis.campaigns.length || analysis.ads.length);
 
-  const lines = figures(analysis, format);
+  const lines = figures(analysis, format, nameOf);
+  const calculated = figures(analysis, format, () => "").join("\n");
+  const names = [...analysis.campaigns, ...analysis.ads].map(nameOf);
   const narrative = active
-    ? await explained(opts.explain, ["Last 7 full days compared with the 7 days before.", `Amounts in ${input.currency}.`, ...lines].join("\n"))
+    ? await explained(opts.explain, ["Last 7 full days compared with the 7 days before.", `Amounts in ${input.currency}.`, ...lines].join("\n"), calculated, names)
     : null;
 
   const title = "Meta Ads weekly report";

@@ -6,6 +6,15 @@ export type Source = { mode: "live"; config: LiveConfig } | { mode: "sample" };
 
 const DEFAULT_VERSION = "v27.0"; // Meta retires a version about a year after release
 
+// True only for a complete live setup; sample data and half-finished settings don't count.
+export function isLive(env: Record<string, string | undefined>): boolean {
+  try {
+    return resolveSource(env).mode === "live";
+  } catch {
+    return false;
+  }
+}
+
 export function resolveSource(env: Record<string, string | undefined>): Source {
   const account = env.META_AD_ACCOUNT_ID?.trim();
   const token = env.META_ADS_ACCESS_TOKEN?.trim();

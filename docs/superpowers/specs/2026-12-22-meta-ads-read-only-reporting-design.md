@@ -1,6 +1,6 @@
 # Meta Ads bot, version 1: read-only reporting
 
-**Status:** Approved by the founder on 2026-12-22. No code has been written.
+**Status:** Approved by the founder on 2026-12-22 and built. Tested with sample data only, not with a live account.
 **Date:** 2026-12-22
 **Bot:** Meta Ads & Analytics Bot (`analytics` in `lib/marketing/bots.ts`)
 **Related:** `docs/marketing-growth/05-paid-acquisition-meta-ads.md`, `docs/superpowers/plans/phase-5-meta-ads-and-capi.md`
@@ -46,7 +46,7 @@ There is no Meta account yet, so version 1 is built and tested on sample data. T
 
 ## 4. What you see
 
-You send "How did our ads do this week?" to the bot in **Delegate** mode. The CEO agent can also assign it. Plain chat cannot run tools; that is how every bot works today.
+You send "How did our ads do this week?" to the bot in **Delegate** mode. The CEO agent can also assign it, but only once a real account is connected. (Changed after review: without one, every such task would fail.) Plain chat cannot run tools; that is how every bot works today.
 
 ```
 SAMPLE DATA: no Meta account connected
@@ -136,7 +136,7 @@ The sample report still appears on its own task and in the activity log, which a
 | `lib/meta-ads/` (new) | Separate files for the Meta client, sample data, calculations and report text. The calculations use no network or database, so they can be tested alone. |
 | `lib/tools/meta-ads.ts` (new) | One tool, `report_meta_ads`, with no parameters. Not public: it publishes nothing. |
 | `lib/agents/registry.ts` | Register the tool with a new `reportOnly` mark, used to skip the simulated KPI |
-| `lib/marketing/bots.ts` | Give the tool to `analytics`, and correct its description, which now says it "manages" ads. Having a tool also lets the CEO agent assign work to it. |
+| `lib/marketing/bots.ts` | Give the tool to `analytics`, and correct its description, which now says it "manages" ads. The CEO agent is offered this bot only when a real account is connected. |
 | `lib/agents/department.ts` | The skips in section 7. This is shared code, so the change stays small and other bots keep their behaviour. |
 | `lib/marketing/skills/analytics.md` (new) | The bot's instructions |
 | `docs/` | A short setup guide, and an updated status in the two related documents |

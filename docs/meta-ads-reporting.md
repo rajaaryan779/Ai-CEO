@@ -6,7 +6,7 @@ The Meta Ads & Analytics Bot (`analytics`) compares the last 7 full days of Face
 
 ## Ask for a report
 
-Open the bot, choose **Delegate**, and ask "How did our ads do this week?". Plain chat cannot run tools. The CEO agent can also assign the report as a task.
+Open the bot, choose **Delegate**, and ask "How did our ads do this week?". Plain chat cannot run tools. Once a real account is connected, the CEO agent can also assign the report as a task.
 
 The task shows a short summary. The full report is in the task result and in the bot's files.
 
@@ -62,6 +62,8 @@ Paused ads are counted in the totals but not judged. Ads for returning visitors 
 | Access token is expired or invalid | Create a new token |
 | Does not have permission | Give the token `ads_read` and access to the ad account |
 | Request limit was reached | Try later. Meta's basic access tier has low limits. |
+| Did not accept the request | Check the account number, and that the token has access to that account |
+| No longer supports this API version | Raise `META_GRAPH_API_VERSION` |
 | Too many results | The account has more than 10,000 rows in one list. This version does not support that. |
 | Explanation unavailable | The AI did not reply, or used a figure that is not in the results. The figures are still correct. |
 

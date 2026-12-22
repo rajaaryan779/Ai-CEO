@@ -35,6 +35,8 @@ function errorMessage(code: number | null, status: number): string {
     return "The Meta token does not have permission to read this ad account. It needs ads_read and access to the account.";
   if (code !== null && ([4, 17, 32, 613].includes(code) || (code >= 80000 && code <= 80014)))
     return "Meta's request limit was reached. Try again later.";
+  if (code === 100) return "Meta did not accept the request. Check that META_AD_ACCOUNT_ID is right and that the token has access to that account.";
+  if (code === 2635) return "Meta no longer supports this API version. Set META_GRAPH_API_VERSION to a newer one.";
   return `Meta refused the request (HTTP ${status}${code === null ? "" : `, code ${code}`}).`;
 }
 
