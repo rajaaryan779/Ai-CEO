@@ -7,11 +7,13 @@
 
 ---
 
-## Implementation Status (as of 2026-12-11)
+## Implementation Status (as of 2026-12-22)
 
-Not built. This document is still a plan. What exists today is groundwork only:
+A read-only weekly report is built (`report_meta_ads`, see [`docs/meta-ads-reporting.md`](../meta-ads-reporting.md)). It has been tested with sample data only, not with a live account. The rest of this section is from 2026-12-11 and still describes everything else: launching ads, spend caps, CAPI, `meta_*` tables and the sync workflow are not built.
 
-- **Bot:** the Meta Ads & Analytics Bot (`analytics` in `lib/marketing/bots.ts`) is defined, with **no tools** (`defaultTools: []`) and handoff targets `intel` and `seo`.
+Everything else in this document is still a plan. The groundwork that exists:
+
+- **Bot:** the Meta Ads & Analytics Bot (`analytics` in `lib/marketing/bots.ts`) is defined, with one read-only tool (`report_meta_ads`) and handoff targets `intel` and `seo`.
 - **Connection form:** a `meta_ads` form (`ad_account_id`, `access_token`, optional `pixel_id`) exists in `lib/marketing/connector-schemas.ts` and is saved to `department_connections`. `app/api/marketing/connections/test/route.ts` checks the token against Graph API `v25.0/me`, but nothing calls the Marketing API or CAPI.
 - **Ad cap setting:** `marketing_department_settings.ad_daily_cap_usd` is stored and shown in settings, but nothing enforces it.
 - **Policy pieces this design reuses:** the deletion guard in `lib/policy/rules.ts` (`limitsHit` / `max_amount_usd` / `max_recipients_per_day`), the public-tool publish gate in `lib/policy/check.ts`, and LLM spend caps (`DAILY_COST_CAP_USD`, `todaySpendUsd`, plus hierarchical `budget_policies` from `20261207020000_budget_policies.sql`) in `lib/policy/budget.ts`.

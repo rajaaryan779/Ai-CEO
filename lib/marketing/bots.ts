@@ -1,3 +1,5 @@
+import { isLive } from "../meta-ads/source.ts";
+
 export type BotModelTier = "haiku" | "sonnet" | "opus";
 export type BotWorkStatus = "working" | "awaiting" | "queued" | "idle" | "paused";
 export type BotDeskAnimation = "researching" | "typing" | "designing" | "scheduling" | "publishing" | "analyzing";
@@ -124,22 +126,28 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     id: "analytics",
     name: "Meta Ads & Analytics Bot",
     title: "Growth Attribution & Paid Media Bot",
-    roleSummary: "Manages Meta Ads + CAPI, pulls GA4 attribution & feeds real outcomes back to Intel.",
+    roleSummary: "Reads Meta ad results, compares weeks and flags tired ads. Read-only: it can't change ads or spend.",
     color: "#f59e0b",
     animation: "analyzing",
     deskZone: "Ads & Analytics Command",
     defaultModelTier: "sonnet",
     defaultDailyBudgetUsd: 1.5,
-    defaultTools: [],
+    defaultTools: ["report_meta_ads"],
     defaultHandoffTargets: ["intel", "seo"],
-    inputs: "GA4 Data API, GSC/CrUX, Meta Insights, Sales CAPI stages",
-    outputs: "Real KPI snapshots, fatigue pauses, lessons -> CEO & Intel Bot",
+    inputs: "Meta ad results (Insights)",
+    outputs: "Weekly ad report with suggestions",
   },
 ];
 
 const TOOL_TO_BOT = new Map<string, string>();
 for (const bot of MARKETING_BOTS) {
   for (const t of bot.defaultTools) TOOL_TO_BOT.set(t, bot.id);
+}
+
+// Bots the CEO may assign work to: those with tools, and the ads bot only once a real
+// account is connected (its report fails without one, and sample results never reach the CEO).
+export function botsForCeo(env: Record<string, string | undefined>): MarketingBotDef[] {
+  return MARKETING_BOTS.filter((b) => b.defaultTools.length > 0 && (b.id !== "analytics" || isLive(env)));
 }
 
 // The bot that owns a built-in tool, or null for tools no bot owns (MCP tools).

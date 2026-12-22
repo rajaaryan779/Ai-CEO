@@ -1,5 +1,7 @@
 # Phase 5: Free Direct Meta Business + Facebook Ads + CAPI & Fatigue Guardrails Plan
 
+> **Update, 2026-12-22:** read-only reporting and tired-ad checks now exist in `lib/meta-ads/` (see [`docs/meta-ads-reporting.md`](../../meta-ads-reporting.md)). Before starting this plan, note that `oliverames/meta-mcp-server`, the source named below, has been archived by its author.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Connect `Ai-CEO` directly to Meta Business Suite & Facebook Ads Manager at **$0 platform fee** by extracting the audited MIT modules from `oliverames/meta-mcp-server`, enforcing `adSpendBlockedReason()` spend caps, wiring Sales stage transitions to Meta Conversions API (CAPI), and automating learning-phase-safe creative fatigue detection.
