@@ -56,8 +56,8 @@ Meta Ads, last 7 days compared with the 7 days before (USD)
               This week   Last week   Change
 Spend         420.00      400.00      +5%
 Link clicks   310         392         -21%
-Leads         14          18          -22%   small numbers
-Cost per lead 30.00       22.22       +35%   small numbers
+Leads         14          18          -22%
+Cost per lead 30.00       22.22       +35%
 
 Campaigns: one row each, highest spend first
 Needs attention: "Demo offer": shown too often, clicks falling, cost rising
