@@ -20,7 +20,7 @@ Agents act only inside hard limits enforced in code (rules, budgets, approvals, 
 
 ## Operating Context
 
-Pages: Overview (brief, approvals inbox, task board, live feed, decision log), Company (profile), Knowledge (documents, lessons), Agents (executives and departments), Team (people and human tasks), Rules (governance), Data (KPI intake). Live updates through Supabase realtime. Daily model spend cap shown to the founder.
+Pages: Overview (brief, approvals inbox, task board, live feed, decision log, documents, media, knowledge database), Company (profile), Knowledge (documents with RAG search and knowledge graph, lessons), Agents (executives and departments, each agent with chat and its own documents), Campaigns, Pipeline (sales), Team (people and human tasks), Rules (governance), Data (KPI intake), Connections (MCP servers), Marketing department (bot office, planner, Database & RAG, connectors, settings). Live updates through Supabase realtime. Daily model spend cap shown to the founder.
 
 ## Capabilities and Constraints
 

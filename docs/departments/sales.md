@@ -1,7 +1,20 @@
 # Department Spec: Sales (v0.1)
 
-**Status:** Draft for founder review. **Owner (human):** Customer Lead (Team page; supervises `sales`) **Last updated:** 24 Nov 2026
+**Status:** Spec; phase 1 built (see "What is built today" below). **Owner (human):** Customer Lead (Team page; supervises `sales`) **Last updated:** 11 Dec 2026
 **One-line purpose:** Take a qualified lead to a closed deal: respond fast, run 1:1 outreach inside strict email rules, move deals on evidence, and hand people the calls, demos and signatures.
+
+---
+
+## What is built today (11 Dec 2026)
+
+The sections below are the spec. This is what the code does now; anything not listed here is still planned.
+
+- **Agent.** One registry entry, `REGISTRY.sales` (`lib/agents/registry.ts`), with five tools: `score_lead`, `add_contact`, `update_deal_stage` (real, on the pipeline tables) and `draft_outreach`, `offer_discount` (still mocks that only return a summary). No Sales tool is `public`, and no tool sends email. The CEO plans Sales tasks; `runDeptTask` (`lib/agents/department.ts`) runs them through the policy check like any department.
+- **Rules in code (`lib/sales/`).** `score.ts`: fit + intent score 0-100 with reasons (need 25, budget 20, decision role 15, intent up to 25, start within 90 days 15) and the consent rule (`consentRefusal`). The rule is a constant, not yet read from the playbook. `stages.ts`: the seven stages, evidence needed per stage, one stage forward at a time, closed lost from any open stage with a lost reason, only a person can record Discovery, Closed won needs order/payment evidence (keyword check), closed deals never move. `pipeline.ts`: the shared writes (`addContact`, `moveDeal`, `findContact`). Tested by `lib/sales/stages.check.mjs`.
+- **Tables** (`supabase/migrations/20261124160000_sales_pipeline.sql`): `contacts`, `deals`, `deal_stage_changes`, with database checks on consent basis, stages and lost reasons.
+- **Pipeline page.** `/pipeline` (nav "Pipeline"): board of open stages, won/lost list, add-contact form (opens a deal in Qualified) and move-deal form. Routes: `POST /api/sales/contacts` and `POST /api/sales/deals/[id]` (person moves are recorded as `by_agent = 'human'`).
+- **Agent page.** `/agents/sales` has the shared chat panel (**Chat** cannot run tools; **Delegate Task** creates a prioritized Sales task), per-agent model/API key, its own knowledge base (agent scope) and Documents & Media. Sales retrieval reads the company database, the `sales` department scope and its agent scope ([`docs/knowledge-rag.md`](../knowledge-rag.md)); there is no Sales department database tab yet, and the `knowledge_scope` switch applies only to Marketing.
+- **Not built:** email guard, templates, `email_sends`, sending, booking links, `hand_to_human`, proposals, discount ladder, lead/email webhooks, Sales weekly review (`reports.agent` does not allow `sales`), CRM sync. The seeded rule "no outbound email to more than 20 people per day" (scope `tool:email`) still matches no tool.
 
 ---
 
@@ -87,21 +100,21 @@ The CEO plans Sales tasks from goals and campaigns as today; follow-ups and SLAs
 
 | Tool | What it does | Params | Today | Real integration target | Public? | Default rule |
 |---|---|---|---|---|---|---|
-| `score_lead` | Scores fit + intent with the playbook rule; model adds one-line reasoning | `{lead_name}` → `{contact_id}` | mock (random score) | Code over `contacts` | No | allow |
-| `draft_outreach` | Fills an approved template for one contact and step | `{lead_name, channel}` → `{contact_id, template_id, step}` | mock | Model + `content_items` (kind `email`) | No (draft) | allow |
-| `offer_discount` | Proposes a discount on a deal | `{lead_name, amount_usd}` → `{deal_id, percent, term, amount_usd}` | mock | `deals` table; percent checked against the ladder | Yes (goes to buyer) | allow within `max_discount_pct`; above → needs approval |
-| `add_contact` | Adds a contact with consent basis and source | `{email, name, company, consent_basis, source_url?}` | missing | Supabase `contacts` | No | allow; denied without consent basis (code) |
+| `score_lead` | Scores fit + intent in code (`lib/sales/score.ts`) and saves `contacts.fit_score` with the reasons | `{contact, product_type?, budget_usd?, launch_within_days?, intent?}` | built (rule is a constant, not yet read from the playbook; no model reasoning) | Code over `contacts` | No | allow |
+| `draft_outreach` | Fills an approved template for one contact and step | `{lead_name, channel}` → `{contact_id, template_id, step}` | mock (returns a summary, saves nothing) | Model + `content_items` (kind `email`) | No (draft) | allow |
+| `offer_discount` | Proposes a discount on a deal | `{lead_name, amount_usd}` → `{deal_id, percent, term, amount_usd}` | mock (returns a summary, saves nothing; not marked public in the registry) | `deals` table; percent checked against the ladder | Yes (goes to buyer) | allow within `max_discount_pct`; above → needs approval |
+| `add_contact` | Adds a contact with consent basis and source | `{email, name, company?, role?, consent_basis, source_url?}` | built (`addContact`; denied in code without a valid consent basis) | Supabase `contacts` | No | allow; denied without consent basis (code) |
 | `send_outreach_email` | Sends a drafted 1:1 email after the email guard | `{content_id}` | missing | Gmail API `users.messages.send` from a human's Workspace mailbox, or Microsoft Graph `sendMail` (`lib/connectors/mailbox.ts`) | **Yes** | allow only for founder-approved templates within caps; otherwise needs approval |
-| `update_deal_stage` | Moves a deal with evidence | `{deal_id, stage, evidence, lost_reason?}` | missing | `deals` (later HubSpot/Pipedrive deals API sync) | No | allow; code checks exit criterion |
+| `update_deal_stage` | Moves a deal with evidence (`deal_id` may be the deal id or the buyer's email/company) | `{deal_id, stage, evidence, lost_reason?}` | built (`moveDeal` + `checkMove`) | `deals` (later HubSpot/Pipedrive deals API sync) | No | allow; code checks exit criterion |
 | `share_booking_link` | Puts a real-availability link in a reply | `{contact_id}` | missing | Cal.com API or Google Calendar `freeBusy` | Yes (via the send path) | allow |
 | `hand_to_human` | Creates a human task (call, demo, contract) with a deadline | `{deal_id, action, due_hours}` | missing | Existing human tasks (`agent = 'human'`) + `notify` | No | allow |
 | `draft_proposal` | Proposal from pricing document and deal notes | `{deal_id}` | missing | Model + `content_items` | No (draft) | allow; sending it goes through approval |
 
-`send_outreach_email` is the only email-sending tool for prospects in the whole registry.
+`send_outreach_email` is to be the only email-sending tool for prospects in the whole registry (today there is none).
 
 ## 7. Hard limits and governance (enforced in code)
 
-**Email guard** (`lib/email/guard.ts`), run inside `send_outreach_email` before the provider call. Any failed check denies the send and logs an `events` row (`email_guard`).
+**Email guard** (planned, `lib/email/guard.ts`; not built), run inside `send_outreach_email` before the provider call. Any failed check denies the send and logs an `events` row (`email_guard`).
 
 | Check | Rule |
 |---|---|
@@ -117,7 +130,7 @@ The CEO plans Sales tasks from goals and campaigns as today; follow-ups and SLAs
 
 **Other limits:**
 - Discounts: rule limit `max_discount_pct` (new limit type beside `max_amount_usd`); amount computed from the pricing document. Custom prices are always a human task.
-- Closed won needs evidence (signed order or payment/subscription id from Finance's connector). Closed lost needs a reason.
+- Closed won needs evidence (signed order or payment/subscription id from Finance's connector). Closed lost needs a reason. **Built:** `checkMove` in `lib/sales/stages.ts` enforces both (closed won by a keyword check until a Finance connector exists), and the `deals` table refuses closed lost without `lost_reason`.
 - Agents never call, never message on WhatsApp or LinkedIn DMs, never sign, never take payment.
 - Every positive or unclear reply stops the sequence and creates a human task with a deadline (default 4 business hours).
 
@@ -150,7 +163,7 @@ Output: new revenue closed-won / month; win rate
 |---|---|---|
 | Daily | Warm replies waiting for a human (and how long); sends today vs cap; sender health; any auto-pause | Overview; Chief of Staff daily brief gets these facts |
 | Weekly | Sales weekly review: pipeline by stage, movements, stale deals, metric tree, recommendations | `reports` (`agent = 'sales'`) |
-| Always | Pipeline board and each deal's history (stage changes with evidence, emails, tasks) | New **Pipeline** page |
+| Always | Pipeline board and each deal's history (stage changes with evidence, emails, tasks) | **Pipeline** page (`/pipeline`, built: board, won/lost, add contact, move deal; emails and tasks per deal not yet) |
 | On approval | Template drafts, over-limit discounts, resume after auto-pause | Overview approvals |
 | Monthly | Win/loss and lost reasons | Weekly review (month-end section) |
 
@@ -171,28 +184,31 @@ Output: new revenue closed-won / month; win rate
 
 **Reads:** profile `product`, `customers`, `pricing`, `value_proposition`, `competitors`, `red_lines`; documents `messaging` (ICP, claims), `playbook` (sales playbook, rule JSON), `pricing`, `brand`; lessons.
 
-**New (Supabase):**
+**Built (Supabase, `20261124160000_sales_pipeline.sql`):**
 - `contacts`: `id, business_id, email, name, company, role, timezone, consent_basis (opted_in|inbound|customer|published_work_email), source_url, fit_score, status (new|accepted|rejected), reject_reason, created_at`; unique (business_id, lower(email)).
 - `deals`: `id, business_id, contact_id, campaign_id, stage, value_usd, mrr_usd, discount_pct, lost_reason, evidence jsonb, owner_member_id, created_at, updated_at`.
 - `deal_stage_changes`: `deal_id, from_stage, to_stage, evidence, by_agent, at`.
+- Shared and built by Marketing: `email_suppressions`, `content_items`.
+
+**Still proposed:**
 - `email_templates`: `id, business_id, name, body, fields text[], status (draft|approved|retired), approved_at`.
 - `email_sends`: `id, business_id, contact_id, template_id, step, provider_message_id, status (sent|bounced|complained|replied|unsubscribed), reply_class, sent_at`.
-- Shared: `email_suppressions`, `content_items` (see `marketing.md`).
 - `businesses.sending_paused_at timestamptz`.
-- Profile: `sales_motion`, `sender_domain`, `postal_address`, `timezone`.
-- Signed webhook routes: `/api/ingest/leads` (forms) and `/api/ingest/email-events` (provider bounces, complaints, replies), same signing as `/api/ingest/kpis`.
+- Profile: `sales_motion`, `sender_domain`, `timezone` (`postal_address` already exists).
+- Signed webhook routes: `/api/ingest/leads` (forms) and `/api/ingest/email-events` (provider bounces, complaints, replies), same signing as `/api/ingest/kpis` (only `/api/ingest/kpis` exists today).
+- `reports.agent` check: allow `sales`.
 
 ## 12. Build plan
 
-| Phase | What ships | Depends on | How we test it |
-|---|---|---|---|
-| 0 (exists) | Three mock tools; sales playbook seeded; rule "outbound email to more than 20 people per day" (scope `tool:email`, matches no tool today) | - | - |
-| 1 | `contacts`, `deals`, stages with exit criteria; `score_lead` in code; Pipeline page | - | Check: moving to Proposal without evidence is refused |
-| 2 | Lead webhook; accept/reject; `hand_to_human`; speed-to-lead metric | Phase 1 | Post a signed lead; human task created with deadline |
-| 3 | Templates + approval; `email_sends`; email guard; `send_outreach_email` via Gmail API; provider webhooks; auto-pause | Marketing phase 3 (gate, suppressions) | `guard.check.mjs`: suppressed, out-of-hours, over-cap, unapproved template, 4th follow-up all denied |
-| 4 | Booking links; proposal drafts; `offer_discount` with `max_discount_pct` | Phase 3 | Discount over ladder held for approval |
-| 5 | Weekly review report; win/loss to Marketing | Phases 1-4 | Report numbers equal SQL |
-| 6 | Optional CRM sync (HubSpot or Pipedrive) | Founder choice | Round-trip one deal in a sandbox |
+| Phase | What ships | Depends on | How we test it | Status (11 Dec 2026) |
+|---|---|---|---|---|
+| 0 | Three mock tools; sales playbook seeded; rule "no outbound email to more than 20 people per day" (scope `tool:email`, matches no tool today) | - | - | Done |
+| 1 | `contacts`, `deals`, stages with exit criteria; `score_lead` in code; `add_contact`, `update_deal_stage`; Pipeline page | - | `lib/sales/stages.check.mjs`: moving to Proposal without evidence is refused | Done |
+| 2 | Lead webhook; accept/reject; `hand_to_human`; speed-to-lead metric | Phase 1 | Post a signed lead; human task created with deadline | Planned |
+| 3 | Templates + approval; `email_sends`; email guard; `send_outreach_email` via Gmail API; provider webhooks; auto-pause | Marketing phase 3 (gate, suppressions; done) | `guard.check.mjs`: suppressed, out-of-hours, over-cap, unapproved template, 4th follow-up all denied | Planned |
+| 4 | Booking links; proposal drafts; `offer_discount` with `max_discount_pct` | Phase 3 | Discount over ladder held for approval | Planned |
+| 5 | Weekly review report; win/loss to Marketing | Phases 1-4 | Report numbers equal SQL | Planned |
+| 6 | Optional CRM sync (HubSpot or Pipedrive) | Founder choice | Round-trip one deal in a sandbox | Planned |
 
 ## 13. Decisions and open questions
 
