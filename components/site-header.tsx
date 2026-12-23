@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bot, BookOpen, Building2, Columns3, Database, LayoutDashboard, Megaphone, Plug, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { Bot, BookOpen, Building2, Columns3, Database, FileText, LayoutDashboard, Megaphone, Plug, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { PulseDot } from "@/components/pulse-dot";
 import { PauseToggle } from "@/components/pause-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -8,6 +8,7 @@ const NAV: readonly { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/company", label: "Company", icon: Building2 },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },
+  { href: "/drafts", label: "Drafts", icon: FileText },
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/pipeline", label: "Pipeline", icon: Columns3 },

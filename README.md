@@ -49,7 +49,7 @@ fill the anon key from `npx supabase status`.
 
 `npx supabase db reset` is also how you get back to a clean demo state at any
 point — it wipes all tasks/events/lessons and reseeds the one business
-(OyeLabs, from oyelabs.com) with 14 days of sample KPI history and five sample leads.
+(Rivah, from its public website and LinkedIn page) with no sample KPIs or leads: add real ones on the Data and Pipeline pages.
 
 ## Project layout
 
@@ -145,7 +145,7 @@ supabase/migrations/   Schema (businesses, objectives, tasks, events, policies,
   command (stdio, development only). OAuth logins live in `mcp_oauth`, which
   only the server can read, so it needs `SUPABASE_SERVICE_ROLE_KEY` in
   `.env.local`. Every tool needs approval per use until you mark it Allowed.
-- **SEO** (Marketing) — search is OyeLabs' main lead source. `draft_seo_article`
+- **SEO** (Marketing) — search is the main lead source to grow. `draft_seo_article`
   writes a buying-intent article for a keyword with an SEO title, meta
   description and slug; code strips unsafe HTML and always ends it with a call
   to action to the product page and a discovery call. `plan_seo_refresh` reads

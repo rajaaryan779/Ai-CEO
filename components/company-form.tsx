@@ -134,7 +134,7 @@ export function CompanyForm({
             {field("value_proposition", "Why customers choose you")}
             {field("pricing", "Pricing", { hint: "e.g. $12 per user per month, free plan up to 3 users" })}
             {field("competitors", "Competitors")}
-            {field("website", "Website", { hint: "e.g. https://oyelabs.com; SEO articles link back to it and end with its contact page" })}
+            {field("website", "Website", { hint: "e.g. https://example.com; SEO articles link back to it and end with its contact page" })}
           </CardContent>
         </Card>
 

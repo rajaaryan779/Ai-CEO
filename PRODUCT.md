@@ -24,7 +24,7 @@ Pages: Overview (brief, approvals inbox, task board, live feed, decision log), C
 
 ## Capabilities and Constraints
 
-Next.js 16 App Router, React 19, Tailwind v4, shadcn/base-ui components, lucide icons. TypeScript only. The business is OyeLabs (seeded from oyelabs.com); the UI must stay business-agnostic.
+Next.js 16 App Router, React 19, Tailwind v4, shadcn/base-ui components, lucide icons. TypeScript only. The business is Rivah (seeded from its public website and LinkedIn page); the UI must stay business-agnostic.
 
 ## Brand Commitments
 
@@ -32,7 +32,7 @@ Product name: **Ai-CEO** (renamed from Steveboard, 24 Nov 2026). The founder fir
 
 ## Evidence on Hand
 
-OyeLabs' public facts (oyelabs.com, read 26 Nov 2026) are seeded as real. KPI history and the five pipeline leads are samples, marked as such; do not present them as real metrics, and do not invent other numbers.
+Rivah's public facts (its website and LinkedIn page, read 6 Dec 2026) are seeded as real, including which features are available and which are in development. There are no real KPIs, customers or certifications yet; do not invent any.
 
 ## Product Principles
 

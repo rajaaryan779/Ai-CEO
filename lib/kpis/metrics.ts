@@ -1,6 +1,6 @@
-// OyeLabs' lead-generation and sales funnel. Revenue booked is the outcome;
-// the others are the steps that lead to it. Most leads come from search, so
-// organic clicks and organic leads sit at the top of the funnel.
+// The lead-generation and sales funnel. Revenue booked is the outcome;
+// the others are the steps that lead to it. Organic clicks and organic leads
+// (from search) sit at the top of the funnel.
 export const KPIS = [
   { metric: "revenue_booked_usd", label: "Revenue booked (30 days)", format: (v: number) => `$${v.toLocaleString()}` },
   { metric: "organic_clicks_per_week", label: "Organic clicks / week", format: (v: number) => v.toLocaleString() },
