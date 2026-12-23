@@ -13,10 +13,13 @@ export type ClaimValidationResult = {
 };
 
 const CLAIM_PATTERNS = [
+  /(?:₹|\bRs\.?|\bINR)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:lakhs?|crores?|k|m))?/gi,
   /\$\d[\d,]*(?:\.\d+)?[kmbKMB]?/g,
   /\b\d+(?:\.\d+)?%/g,
   /\b\d+(?:\.\d+)?x\b/gi,
   /\b\d+\s+(?:days?|weeks?|months?|years?|hours?|minutes?)\b/gi,
+  // Invented traction: "40 hospital customers", "500+ clinicians".
+  /\b\d[\d,]*\+?\s+(?:[a-z]+\s+)?(?:customers?|clients?|hospitals?|clinics?|users?|doctors?|clinicians?|companies)\b/gi,
 ];
 
 function norm(s: string): string {
@@ -41,7 +44,12 @@ export function extractQuantitativeAssertions(text: string): string[] {
 
 function claimMatches(claim: ClaimRecord, assertionNorm: string): boolean {
   const hay = `${norm(claim.claim_text)} ${norm(claim.metric_value ?? "")}`;
-  return hay.includes(assertionNorm);
+  // A whole number only: "5%" is not backed by a claim that says "25%".
+  for (let i = hay.indexOf(assertionNorm); i >= 0; i = hay.indexOf(assertionNorm, i + 1)) {
+    const after = hay.slice(i + assertionNorm.length);
+    if (!/[\d.]/.test(hay[i - 1] ?? "") && !/^(?:\d|\.\d)/.test(after)) return true;
+  }
+  return false;
 }
 
 function isExpired(claim: ClaimRecord, now: Date): boolean {

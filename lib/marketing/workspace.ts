@@ -141,10 +141,10 @@ export async function getMarketingWorkspaceData() {
       .limit(40),
     supabase
       .from("content_items")
-      .select("id, title, kind, channel, status, scheduled_for, post_format, media_urls, video_url, created_at")
+      .select("id, title, kind, channel, status, scheduled_for, post_format, media_urls, video_url, gate, created_at")
       .eq("business_id", business.id)
       .order("created_at", { ascending: false })
-      .limit(30),
+      .limit(100),
     supabase.from("claims_library").select("*").eq("business_id", business.id).order("created_at", { ascending: false }),
     supabase
       .from("market_gaps")

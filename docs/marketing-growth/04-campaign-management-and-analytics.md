@@ -8,9 +8,11 @@
 
 ## Implementation Status (as of 2026-12-11)
 
-This spec is mostly a plan. The Planner & Scheduler Bot (`scheduler`) and the Meta Ads & Analytics Bot (`analytics`) are defined in `lib/marketing/bots.ts`, but both have **no tools** (`defaultTools: []`).
+This spec is partly built. The Planner & Scheduler Bot (`scheduler`) has its tools; the Meta Ads & Analytics Bot (`analytics`) still has none.
 
 **Built**
+- **Planner & Scheduler Bot (`lib/tools/scheduler.ts`, skill `lib/marketing/skills/scheduler.md`):** `plan_content_calendar` (plans topics and queues one writing task per piece), `schedule_content` (next free weekday slot within the channel cap, with UTM links) and `review_calendar`. Time zone, cap, slot and UTM rules are pure code in `lib/marketing/calendar.ts` (`calendar.check.mjs`).
+- **Due posts (`lib/marketing/due.ts`, `POST /api/marketing/schedule/due`):** sends posts whose time has come through the publish gate to the founder. It always asks first. It runs from a button until the app is hosted and a cron job can call it.
 - **Campaigns:** the `campaigns` table (`20261124100000_campaigns.sql`, plus `tier`, `segment`, `pillar`, `no_result_value` in `20261124110000_campaign_flow.sql`). The brief / approve / midpoint / readout flow is in `lib/campaigns/flow.ts` and `lib/campaigns/math.ts`, run durably by `campaignWorkflow` (`workflows/campaign.ts`). The `/campaigns` page and `app/api/campaigns/*` sit on top. `content_items.campaign_id` already exists.
 - **Scheduling metadata:**
   - `20261207010000_marketing_workspace.sql` adds `content_items.scheduled_for`, `utm_params` and `idempotency_key`, plus `marketing_department_settings` (`timezone`, `channel_caps`, spend caps).
@@ -20,8 +22,8 @@ This spec is mostly a plan. The Planner & Scheduler Bot (`scheduler`) and the Me
 - **KPIs:** ingested by hand, from CSV or by webhook (`lib/kpis/ingest.ts`, `IntakeSource = "manual" | "csv" | "webhook"`). Task evaluation still uses `simulateKpiEffect` (`lib/world/simulate.ts`, via `lib/agents/evaluator.ts`).
 
 **Not built yet**
-- **Tools:** `build_campaign_calendar`, `schedule_content_post`, `sync_ga4_metrics`.
-- **Code:** `lib/marketing/utm.ts` (nothing fills `utm_params`), `workflows/publish.ts`, `workflows/analytics.ts`, `lib/connectors/ga4.ts`, the Measurement Protocol, and the `app/api/integrations/ga4/*` / `app/api/analytics/sync` routes.
+- **Tools:** `sync_ga4_metrics`.
+- **Code:** `workflows/publish.ts`, `workflows/analytics.ts`, `lib/connectors/ga4.ts`, the Measurement Protocol, and the `app/api/integrations/ga4/*` / `app/api/analytics/sync` routes.
 - **Scheduled publishing:** nothing publishes at `scheduled_for` yet.
 - **Schema:** `businesses.timezone` (the timezone lives in `marketing_department_settings`), `content_role`, `depends_on_id`, `attempt_count`, `last_error`, the `publishing` / `failed` statuses, the `ga4_connections` and `campaign_metrics` tables, and the `contacts.ga_client_id` / `ga_session_id` columns.
 

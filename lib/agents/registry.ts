@@ -1,4 +1,6 @@
 import { marketingTools } from "@/lib/tools/marketing";
+import { creativeTools } from "@/lib/tools/creative";
+import { schedulerTools } from "@/lib/tools/scheduler";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { intelligenceSignalTools } from "@/lib/tools/intelligence-signals";
 import { salesTools } from "@/lib/tools/sales";
@@ -34,12 +36,35 @@ export const REGISTRY = {
       "You are the Marketing agent, responsible for bringing in leads and for the brand. Search brings most leads, so favour SEO work that targets buying searches and sends readers to a product page or the contact page.",
     customerFacing: true,
     tools: {
-      draft_social_post: { params: "{platform, topic}", run: marketingTools.draft_social_post },
-      draft_newsletter: { params: "{topic, audience}", run: marketingTools.draft_newsletter },
-      draft_press_release: { params: "{headline}", run: marketingTools.draft_press_release },
+      draft_social_post: {
+        params: "{platform, topic, angle?, link?} where platform is linkedin, x, instagram or facebook, angle is the one point to make, and link is a page on the company website",
+        run: creativeTools.draft_social_post,
+      },
+      draft_carousel: {
+        params: "{platform?, topic, angle?, slides?} for a swipeable post of 4 to 10 slides with branded slide images; platform is linkedin or instagram, slides is how many",
+        run: creativeTools.draft_carousel,
+      },
+      repurpose_content: {
+        params: "{content_id?, platforms?: string[]} to turn one saved article or newsletter into one post per platform (default linkedin and x); leave content_id out to use the newest article, never guess an id",
+        run: creativeTools.repurpose_content,
+      },
+      draft_newsletter: { params: "{topic, audience}", run: creativeTools.draft_newsletter },
+      draft_press_release: { params: "{headline, details?} where details are the facts the task gives", run: creativeTools.draft_press_release },
       draft_community_reply: {
         params: "{thread, question}, where thread is the community channel or thread and question is what was asked",
-        run: marketingTools.draft_community_reply,
+        run: creativeTools.draft_community_reply,
+      },
+      plan_content_calendar: {
+        params: "{theme?, days? (7-30, default 14), channels?: string[], posts_per_week? (1-10, default 3)} to plan topics and queue one writing task per piece for the founder to run",
+        run: schedulerTools.plan_content_calendar,
+      },
+      schedule_content: {
+        params: "{content_id?, start_date? (YYYY-MM-DD), campaign?, max? (1-25)} to give saved drafts the next free slots within each channel's daily cap, with tracking links; leave content_id out for all unscheduled drafts, never guess an id",
+        run: schedulerTools.schedule_content,
+      },
+      review_calendar: {
+        params: "{days? (7-60, default 14)} to report what is booked, overdue, over the daily cap or missing on each channel",
+        run: schedulerTools.review_calendar,
       },
       publish_social_post: {
         params: "{content_id}, the id of an approved draft saved by draft_social_post",

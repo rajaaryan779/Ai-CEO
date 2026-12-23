@@ -25,6 +25,9 @@ begin
           }'::jsonb)
   returning id into biz_id;
 
+  -- Rivah is in Mumbai, so the content calendar runs on Indian time.
+  insert into marketing_department_settings (business_id, timezone) values (biz_id, 'Asia/Kolkata');
+
   insert into policies (business_id, rule, scope, action, limits) values
     (biz_id, 'any spend needs approval', 'tool:*', 'require_approval', '{"max_amount_usd": 0}'),
     (biz_id, 'no outbound email to more than 20 people per day', 'tool:email', 'require_approval', '{"max_recipients_per_day": 20}'),

@@ -1,6 +1,7 @@
 import { FileText } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/server";
 import { htmlToText } from "@/lib/marketing/seo";
+import { splitSlides } from "@/lib/marketing/creative";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SiteHeader } from "@/components/site-header";
@@ -25,7 +26,7 @@ export default async function DraftsPage() {
   const [{ data: drafts }, { data: tasks }] = await Promise.all([
     supabase
       .from("content_items")
-      .select("id, kind, channel, title, body, status, seo, created_at")
+      .select("id, kind, channel, title, body, status, seo, gate, created_at")
       .eq("business_id", business.id)
       .order("created_at", { ascending: false }),
     supabase
@@ -59,9 +60,28 @@ export default async function DraftsPage() {
                 <Badge variant="secondary">{d.kind}</Badge>
                 <Badge variant="outline">{d.status}</Badge>
               </CardTitle>
+              {d.gate?.passed === false && (
+                <p className="text-sm text-destructive">Needs your edit: {(d.gate.reasons ?? []).join("; ")}</p>
+              )}
               {d.seo?.meta_description && <p className="text-xs text-muted-foreground">Meta description: {d.seo.meta_description}</p>}
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex flex-col gap-4">
+              {splitSlides(d.body).slides.length > 0 && (
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {splitSlides(d.body).slides.map((slide, i) => (
+                    // eslint-disable-next-line @next/next/no-img-element -- generated on request, saved by hand for posting
+                    <img
+                      key={i}
+                      src={`/api/marketing/creative/${d.id}/card?slide=${i + 1}`}
+                      alt={`Slide ${i + 1}: ${slide.heading}. ${slide.text}`}
+                      width={216}
+                      height={270}
+                      loading="lazy"
+                      className="shrink-0 rounded-lg border border-border"
+                    />
+                  ))}
+                </div>
+              )}
               <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed">{htmlToText(d.body)}</pre>
             </CardContent>
           </Card>

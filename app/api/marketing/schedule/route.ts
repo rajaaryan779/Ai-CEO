@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { ManualPostCreateSchema, SchedulePatchSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { checkSlot } from "@/lib/marketing/schedule";
 
 const PostFormatSchema = z.enum([
   "text",
@@ -48,6 +49,9 @@ export async function POST(request: Request) {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
+  const slot = await checkSlot(business.id, parsed.data.channel, parsed.data.scheduled_for);
+  if ("error" in slot) return NextResponse.json({ error: slot.error }, { status: 409 });
+
   const { data, error } = await getSupabase()
     .from("content_items")
     .insert({
@@ -60,8 +64,9 @@ export async function POST(request: Request) {
       post_format: parsed.data.post_format,
       media_urls: parsed.data.media_urls,
       video_url: parsed.data.video_url ?? null,
-      status: "approved",
-      scheduled_for: new Date(parsed.data.scheduled_for).toISOString(),
+      // A draft like any other: it meets the publish gate and the founder's approval when it is due.
+      status: "draft",
+      scheduled_for: slot.at,
       idempotency_key: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     })
     .select()
@@ -83,14 +88,17 @@ export async function PATCH(request: Request) {
   const supabase = getSupabase();
   const { data: existing } = await supabase
     .from("content_items")
-    .select("id, status")
+    .select("id, status, channel")
     .eq("id", parsed.data.id)
     .eq("business_id", business.id)
     .maybeSingle();
   if (!existing) return NextResponse.json({ error: "content item not found" }, { status: 404 });
   if (existing.status === "published") return NextResponse.json({ error: "cannot reschedule already-published item" }, { status: 400 });
 
-  const update: Record<string, unknown> = { scheduled_for: parsed.data.scheduled_for };
+  const slot = await checkSlot(business.id, parsed.data.channel ?? existing.channel ?? "linkedin", parsed.data.scheduled_for, existing.id);
+  if ("error" in slot) return NextResponse.json({ error: slot.error }, { status: 409 });
+
+  const update: Record<string, unknown> = { scheduled_for: slot.at };
   if (parsed.data.channel) update.channel = parsed.data.channel;
   if (parsed.data.post_format) update.post_format = parsed.data.post_format;
   if (parsed.data.media_urls !== undefined) update.media_urls = parsed.data.media_urls;
