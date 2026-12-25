@@ -8,7 +8,16 @@ import { getSupabase } from "@/lib/supabase/server";
 import type { ToolCtx } from "@/lib/agents/registry";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { generateText } from "@/lib/agents/claude-cli";
-import { createWordPressPost } from "@/lib/connectors/wordpress";
+import {
+  articleOutcome,
+  checkEditor,
+  checkSentPost,
+  WordPressError,
+  resolveWordPress,
+  sendArticle,
+  sentPostFrom,
+  type SendResult,
+} from "@/lib/connectors/wordpress";
 import {
   ArticleDraft,
   META_MAX,
@@ -239,39 +248,130 @@ const MAX_ARTICLES_PER_DAY = 2; // fewer, better articles rank; a person still r
 export async function publish_article(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
   const item = await approvedItem(params, ctx, "article", "publish_article");
   const supabase = getSupabase();
-  const dayStart = new Date();
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const { count } = await supabase
-    .from("content_items")
-    .select("id", { count: "exact", head: true })
-    .eq("business_id", item.ctx.businessId)
-    .eq("kind", "article")
-    .eq("status", "published")
-    .gte("published_at", dayStart.toISOString());
-  if ((count ?? 0) >= MAX_ARTICLES_PER_DAY) {
-    await logAttempt(item.ctx, { tool: "publish_article", content_id: item.id, refused: "daily limit" });
-    throw new Error(`already ${count} articles today; the limit is ${MAX_ARTICLES_PER_DAY} per day`);
-  }
-  const { data: full } = await supabase.from("content_items").select("seo").eq("id", item.id).single();
-  const seo = (full?.seo ?? {}) as Record<string, string>;
+  const { data: full, error: readError } = await supabase.from("content_items").select("seo").eq("id", item.id).single();
+  if (readError) throw new Error(`could not read the article's details: ${readError.message}`);
+  const saved = (full?.seo ?? {}) as Record<string, unknown>;
+  const seo = saved as Record<string, string>;
+  const previous = sentPostFrom(saved);
 
-  const result = await createWordPressPost({
-    title: item.title,
-    html: item.body,
-    slug: seo.slug ?? slugify(item.title),
-    seo_title: seo.seo_title ?? clip(item.title, SEO_TITLE_MAX),
-    meta_description: seo.meta_description ?? "",
-    focus_keyword: seo.focus_keyword ?? "",
-  });
-  const url = result.dry_run ? null : result.url;
-  const publishedAt = await markPublished(item.id, url);
-  await logAttempt(item.ctx, { tool: "publish_article", content_id: item.id, dry_run: result.dry_run, url });
+  // Approval moved a live article back to "approved"; it is still live if nothing gets sent.
+  const stillLive = previous?.status === "publish";
+  const setPublished = (id: string) => supabase.from("content_items").update({ status: "published" }).eq("id", id);
+
+  let sent: SendResult | null = null;
+  try {
+    const source = resolveWordPress(process.env);
+    if (source.mode === "live") {
+      if (previous?.site !== source.config.site) await assertArticleLimit(item.ctx.businessId);
+      sent = await sendArticle(
+        source.config,
+        item.id,
+        {
+          title: item.title,
+          html: item.body,
+          slug: seo.slug ?? slugify(item.title),
+          seo_title: seo.seo_title ?? clip(item.title, SEO_TITLE_MAX),
+          meta_description: seo.meta_description ?? "",
+          focus_keyword: seo.focus_keyword ?? "",
+        },
+        previous,
+      );
+    }
+  } catch (err) {
+    await logAttempt(item.ctx, { tool: "publish_article", content_id: item.id, refused: (err as Error).message });
+    if (stillLive && !(err instanceof WordPressError && err.kind === "missing")) await setPublished(item.id);
+    throw err;
+  }
+
+  const outcome = articleOutcome(sent, item.title);
+  const url = sent?.post.url ?? null;
+  // Logged before the save below, so the daily limit still counts a post whose record could not be saved.
+  await logAttempt(item.ctx, { tool: "publish_article", content_id: item.id, dry_run: !sent, created: sent?.created ?? false, url });
+  if (sent) {
+    const { error } = await supabase
+      .from("content_items")
+      .update({
+        status: outcome.status,
+        seo: { ...saved, wordpress: sent.post },
+        ...(outcome.clearSchedule ? { scheduled_for: null } : {}),
+        ...(sent.live_at ? { published_url: url, published_at: outcome.published_at } : {}),
+      })
+      .eq("id", item.id);
+    if (error) throw new Error(`The article is in WordPress (${url}), but the app could not save that: ${error.message}`);
+  }
+  if (!sent && stillLive) await setPublished(item.id);
   return {
     status: "ok",
-    summary: result.dry_run
-      ? `Dry run: "${item.title}" marked published, nothing was sent (WordPress keys not set)`
-      : `Sent "${item.title}" to WordPress as ${result.status === "draft" ? "a draft for a final look" : "a live post"}: ${url}`,
-    data: { content_id: item.id, published_at: publishedAt, published_url: url, ...result },
+    summary: outcome.summary,
+    data: { content_id: item.id, dry_run: !sent, wordpress_status: sent?.post.status ?? null, published_at: outcome.published_at, url },
+  };
+}
+
+// Counts posts really created today; practice runs and updates don't use up the limit.
+async function assertArticleLimit(businessId: string) {
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const { count, error } = await getSupabase()
+    .from("events")
+    .select("id", { count: "exact", head: true })
+    .eq("business_id", businessId)
+    .eq("type", "publish_attempt")
+    .contains("payload", { tool: "publish_article", dry_run: false, created: true })
+    .gte("created_at", dayStart.toISOString());
+  if (error) throw new Error(`could not check today's article limit: ${error.message}`);
+  if ((count ?? 0) >= MAX_ARTICLES_PER_DAY) {
+    throw new Error(`already ${count} articles sent today; the limit is ${MAX_ARTICLES_PER_DAY} per day`);
+  }
+}
+
+const MAX_CHECKED_POSTS = 20;
+
+// Finds out which articles sent as WordPress drafts have since gone live. Reads WordPress, never writes to it.
+export async function check_wordpress_posts(_params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
+  if (!ctx) throw new Error("publish tools need the business and task they run for");
+  const source = resolveWordPress(process.env);
+  if (source.mode === "practice") throw new Error("No WordPress site is connected, so there is nothing to check.");
+  const supabase = getSupabase();
+  const { data: rows, error } = await supabase
+    .from("content_items")
+    .select("id, title, seo")
+    .eq("business_id", ctx.businessId)
+    .eq("kind", "article")
+    .neq("status", "published")
+    .not("seo->wordpress", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(MAX_CHECKED_POSTS);
+  if (error) throw new Error(`could not read the articles sent to WordPress: ${error.message}`);
+
+  await checkEditor(source.config);
+  const posts: { content_id: string; title: string; status: string; url: string | null }[] = [];
+  for (const row of rows ?? []) {
+    const sent = sentPostFrom(row.seo);
+    if (!sent || sent.site !== source.config.site) continue;
+    try {
+      const now = await checkSentPost(source.config, sent);
+      if (now.status !== sent.status || now.live_at) {
+        const { error: saveError } = await supabase
+          .from("content_items")
+          .update({
+            seo: { ...(row.seo as Record<string, unknown>), wordpress: { ...sent, status: now.status, url: now.url } },
+            ...(now.live_at ? { status: "published", published_url: now.url, published_at: now.live_at } : {}),
+          })
+          .eq("id", row.id);
+        if (saveError) throw new Error(`could not save the result: ${saveError.message}`);
+      }
+      posts.push({ content_id: row.id, title: row.title, status: now.live_at ? "live" : now.status, url: now.url });
+    } catch (err) {
+      posts.push({ content_id: row.id, title: row.title, status: `not checked: ${(err as Error).message}`, url: null });
+    }
+  }
+  const live = posts.filter((p) => p.status === "live").length;
+  return {
+    status: "ok",
+    summary: posts.length
+      ? `Checked ${posts.length} article${posts.length === 1 ? "" : "s"} in WordPress, ${live} now live. ${posts.map((p) => `"${p.title}": ${p.status}`).join("; ")}`
+      : "No articles are waiting in WordPress.",
+    data: { checked: posts.length, live, posts },
   };
 }
 
@@ -439,4 +539,5 @@ export const marketingTools = {
   draft_seo_article,
   plan_seo_refresh,
   publish_article,
+  check_wordpress_posts,
 };

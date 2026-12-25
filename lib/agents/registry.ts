@@ -72,6 +72,11 @@ export const REGISTRY = {
         run: marketingTools.publish_article,
         public: true,
       },
+      check_wordpress_posts: {
+        params: "{} to check whether articles already sent to WordPress as drafts are live yet. It sends and changes nothing in WordPress",
+        run: marketingTools.check_wordpress_posts,
+        reportOnly: true,
+      },
       ingest_product_surface: {
         params: "{url?, summary, title?} to index product facts into hybrid knowledge chunks",
         run: intelligenceTools.ingest_product_surface,

@@ -17,6 +17,7 @@ import { PUBLIC_TOOLS, REPORT_ONLY_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
 import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
+import { publishableText } from "@/lib/marketing/publishable";
 import { botSkill } from "@/lib/marketing/bot-skills";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
 import { parseMcpToolName } from "@/lib/mcp/names";
@@ -310,6 +311,17 @@ export async function runDeptTask(taskId: string) {
         .maybeSingle();
       const customNote = botCfg?.system_prompt_override?.trim();
       effectiveDescription = `[Assigned Bot: ${botCfg?.display_name ?? botId}${customNote ? ` | Instructions: ${customNote}` : ""}]\n${task.description}`;
+    }
+    if (botId === "publisher") {
+      const { data: drafts } = await supabase
+        .from("content_items")
+        .select("id, kind, title, status")
+        .eq("business_id", businessId)
+        .in("kind", ["article", "social", "newsletter", "community_reply"])
+        .in("status", ["draft", "in_review", "approved"])
+        .order("created_at", { ascending: false })
+        .limit(20);
+      effectiveDescription = `${effectiveDescription}\n\n${publishableText(drafts ?? [])}`;
     }
     const modelCfg = await resolveAgentModelConfig(businessId, botId ? `marketing:${botId}` : task.agent);
     const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {

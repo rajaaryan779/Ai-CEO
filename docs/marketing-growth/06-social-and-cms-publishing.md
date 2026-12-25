@@ -12,7 +12,12 @@
 This spec is mostly a plan. The Social & CMS Publisher bot (`publisher` in `lib/marketing/bots.ts`) has four public tools in `lib/tools/marketing.ts`. Each takes `{content_id}` of an approved draft, goes through `checkPolicy` (publish gate, claims check, `publish_gate` event) and `assertSignedOff` (for regulated businesses), and logs a `publish_attempt` event.
 
 **Built**
-- **`publish_article`:** WordPress REST `POST /wp-json/wp/v2/posts` with Rank Math meta (`lib/connectors/wordpress.ts`). Credentials come from env (`WORDPRESS_URL`, `WORDPRESS_USER`, `WORDPRESS_APP_PASSWORD`; the post is a draft unless `WORDPRESS_POST_STATUS=publish`). Limit: 2 per day. Without keys it is a dry run.
+- **`publish_article`:** sends an approved article to one WordPress site (`lib/connectors/wordpress.ts`). Not yet tested on a live site.
+  - **Settings:** `WORDPRESS_URL`, `WORDPRESS_USER`, `WORDPRESS_APP_PASSWORD`. The account needs the **Editor** role. Posts arrive as WordPress drafts unless `WORDPRESS_POST_STATUS=publish`.
+  - **Four results:** practice run (no settings, article stays approved), draft in WordPress (stays approved), live (published, with its link), or failed with a reason. Only a live article is marked published.
+  - **Safety:** the post number is kept in `content_items.seo.wordpress`, so sending again updates the same post. It stops if the post was edited or deleted in WordPress, or if another post uses the same slug. Limit: 2 new posts a day; updates and practice runs don't count.
+- **`check_wordpress_posts`:** reads articles sent earlier and marks the ones that have gone live as published.
+- **Finding the draft:** the Publisher's task prompt lists the newest 20 unpublished drafts (`lib/marketing/publishable.ts`).
 - **`publish_social_post`:** **LinkedIn only**, text only (`lib/connectors/linkedin.ts`, env `LINKEDIN_ACCESS_TOKEN` / `LINKEDIN_AUTHOR_URN`). Limit: 2 posts per channel per UTC day. Any other channel fails with "no … connector yet".
 - **`send_newsletter`:** sends through Resend (`lib/connectors/email.ts`, `RESEND_API_KEY` / `NEWSLETTER_FROM`) to consented, non-suppressed subscribers, with signed unsubscribe links (`lib/connectors/unsubscribe.ts`, `app/api/unsubscribe`) and the postal address.
 - **`reply_in_community`:** always a dry run (`lib/connectors/community.ts`).
