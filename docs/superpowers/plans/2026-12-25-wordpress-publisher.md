@@ -118,26 +118,27 @@ export function articleOutcome(r: SendResult | null, title: string):
 export function check_wordpress_posts(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult>;
 ```
 
-- [ ] **Step 1: Write the failing checks** for `articleOutcome` (in `wordpress.ts`):
+- [x] **Step 1: Write the failing checks** for `articleOutcome` (in `wordpress.ts`):
   - `null`: `approved`, schedule kept, summary starts `Practice run: nothing was sent`.
   - Draft: `approved`, schedule cleared, summary has `Saved as a draft in WordPress`.
   - Live: `published`, schedule cleared, summary has `Live at` and the link.
   - Private, pending and future: `approved`, summary names that state.
   - In `bots.check.mjs`: `botForTool("check_wordpress_posts") === "publisher"`.
-- [ ] **Step 2:** Run both checks. Expected: FAIL.
-- [ ] **Step 3: Implement `publish_article`.** Keep the SEO branch's FAQ code. Merge `seo.wordpress` without dropping other `seo` keys, and throw if that save fails. Log `publish_attempt` with `dry_run`, `created` and `url`, or `refused` with the reason on failure. Count the daily limit from today's events where `dry_run` is false and `created` is true. Updates skip the limit.
-- [ ] **Step 4: Implement `check_wordpress_posts`** `{}`: up to 20 of this business's articles that have `seo.wordpress` and are not published. Live ones are marked published with the real link and date. One missing post does not stop the rest. Register it as `reportOnly: true` and not `public`. In practice mode it says no site is connected.
-- [ ] **Step 5:** Run both checks. Expected: exit 0.
-- [ ] **Step 6:** Commit `feat(publisher): report practice runs, drafts and live posts truthfully`.
+- [x] **Step 2:** Run both checks. Expected: FAIL.
+- [x] **Step 3: Implement `publish_article`.** Keep the SEO branch's FAQ code. Merge `seo.wordpress` without dropping other `seo` keys, and throw if that save fails. Log `publish_attempt` with `dry_run`, `created` and `url`, or `refused` with the reason on failure. Count the daily limit from today's events where `dry_run` is false and `created` is true. Updates skip the limit.
+- [x] **Step 4: Implement `check_wordpress_posts`** `{}`: up to 20 of this business's articles that have `seo.wordpress` and are not published. Live ones are marked published with the real link and date. One missing post does not stop the rest. Register it as `reportOnly: true` and not `public`. In practice mode it says no site is connected.
+- [x] **Step 5:** Run both checks. Expected: exit 0.
+- [x] **Added while building:** the Publisher was never told which drafts exist, so its task prompt now lists the newest 20 (`lib/marketing/publishable.ts`).
+- [x] **Step 6:** Commit `feat(publisher): report practice runs, drafts and live posts truthfully`.
 
 ### Task 4: Approval card and documents
 
 **Files:** Modify `app/page.tsx`, `README.md`, `docs/marketing-growth/06-social-and-cms-publishing.md`, `docs/departments/marketing.md`. Add the design and this plan under `docs/superpowers/`.
 
-- [ ] **Step 1:** In the approval card, when the tool is `publish_article`, show `destinationLine(process.env)` under the draft heading.
-- [ ] **Step 2:** Update the documents: settings, the four results, the Editor role, and "not tested on a live site".
-- [ ] **Step 3:** Run `npm run lint` and `npm run build`. Expected: no new lint problems, build passes.
-- [ ] **Step 4:** Commit `docs(publisher): explain WordPress publishing`.
+- [x] **Step 1:** In the approval card, when the tool is `publish_article`, show `destinationLine(process.env)` under the draft heading.
+- [x] **Step 2:** Update the documents: settings, the four results, the Editor role, and "not tested on a live site".
+- [x] **Step 3:** Run `npm run lint` and `npm run build`. Expected: no new lint problems, build passes.
+- [x] **Step 4:** Commit `docs(publisher): explain WordPress publishing`.
 
 ### Task 5: Full testing before the pull request
 
