@@ -273,7 +273,8 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
         .or(`seo->>wordpress_sending.is.null,seo->>wordpress_sending.lt."${staleBefore}"`);
       // The record must still be the one just read, or this would overwrite a newer one.
       claim = previous ? claim.eq("seo->wordpress->>sent_at", previous.sent_at) : claim.is("seo->wordpress", null);
-      const { data: rows, error } = await claim.select("id");
+      // The API rejects an "or" filter on an update unless its column is returned too.
+      const { data: rows, error } = await claim.select("id, seo");
       if (error) throw new Error(`could not start sending the article: ${error.message}`);
       if (!rows?.length) throw new Error("This article is already being sent to WordPress. Wait a moment, then check the result.");
       claimed = true;
