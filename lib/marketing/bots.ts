@@ -117,7 +117,7 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     deskZone: "Publish Terminal",
     defaultModelTier: "haiku",
     defaultDailyBudgetUsd: 0.75,
-    defaultTools: ["publish_article", "check_wordpress_posts", "publish_social_post", "send_newsletter", "reply_in_community"],
+    defaultTools: ["publish_article", "check_sent_articles", "publish_social_post", "send_newsletter", "reply_in_community"],
     defaultHandoffTargets: ["analytics"],
     inputs: "Founder-approved content_items + Policy & Claims Gate pass",
     outputs: "Live posts, IndexNow pings, PDF / Word (.docx) exports",

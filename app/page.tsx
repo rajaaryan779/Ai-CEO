@@ -49,7 +49,7 @@ import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { SiteHeader } from "@/components/site-header";
 import { KPIS } from "@/lib/kpis/metrics";
-import { destinationLine } from "@/lib/connectors/wordpress";
+import { destinationLine } from "@/lib/connectors/article-site";
 import { htmlToText } from "@/lib/marketing/seo";
 import { parseProfile, runwayMonths } from "@/lib/company/profile";
 import { Sparkline } from "@/components/sparkline";

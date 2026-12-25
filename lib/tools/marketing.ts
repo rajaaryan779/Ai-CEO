@@ -8,16 +8,8 @@ import { getSupabase } from "@/lib/supabase/server";
 import type { ToolCtx } from "@/lib/agents/registry";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { generateText } from "@/lib/agents/claude-cli";
-import {
-  articleOutcome,
-  checkEditor,
-  checkSentPost,
-  WordPressError,
-  resolveWordPress,
-  sendArticle,
-  sentPostFrom,
-  type SendResult,
-} from "@/lib/connectors/wordpress";
+import { articleOutcome, resolveSite, sentPostFrom } from "@/lib/connectors/article-site";
+import { SiteError, type SendResult } from "@/lib/connectors/article-types";
 import {
   ArticleDraft,
   META_MAX,
@@ -245,17 +237,17 @@ export async function plan_seo_refresh(params: Record<string, unknown>, ctx?: To
 
 const MAX_ARTICLES_PER_DAY = 2; // fewer, better articles rank; a person still reviews each one
 
-const SENDING_MINUTES = 5; // longer than every WordPress request of one send can take together
+const SENDING_MINUTES = 5; // longer than every request of one send can take together
 
 export async function publish_article(params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
   const item = await approvedItem(params, ctx, "article", "publish_article");
   const supabase = getSupabase();
   const { data: full, error: readError } = await supabase.from("content_items").select("seo").eq("id", item.id).single();
   if (readError) throw new Error(`could not read the article's details: ${readError.message}`);
-  // wordpress_sending: when a send began, so two approvals can't both create the post.
+  // site_sending: when a send began, so two approvals can't both create the post.
   const saved = { ...((full?.seo ?? {}) as Record<string, unknown>) };
-  const began = typeof saved.wordpress_sending === "string" ? saved.wordpress_sending : null;
-  delete saved.wordpress_sending;
+  const began = typeof saved.site_sending === "string" ? saved.site_sending : null;
+  delete saved.site_sending;
   const seo = saved as Record<string, string>;
   const previous = sentPostFrom(saved);
   // Approval moved a live article back to "approved"; it is still live if nothing gets sent.
@@ -264,24 +256,23 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
   let sent: SendResult | null = null;
   let claimed = false;
   try {
-    const source = resolveWordPress(process.env);
-    if (source.mode === "live") {
-      const busy = "This article is already being sent to WordPress. Wait a moment, then check the result.";
+    const site = resolveSite(process.env);
+    if (site) {
+      const busy = "This article is already being sent to the website. Wait a moment, then check the result.";
       if (began && Date.now() - Date.parse(began) < SENDING_MINUTES * 60_000) throw new Error(busy);
       let claim = supabase
         .from("content_items")
-        .update({ seo: { ...saved, wordpress_sending: new Date().toISOString() } })
+        .update({ seo: { ...saved, site_sending: new Date().toISOString() } })
         .eq("id", item.id);
       // Both must still be as just read, or another send got here first. Plain filters only:
       // the API checks an "or" filter against the changed row, which would never match.
-      claim = began ? claim.eq("seo->>wordpress_sending", began) : claim.is("seo->wordpress_sending", null);
-      claim = previous ? claim.eq("seo->wordpress->>sent_at", previous.sent_at) : claim.is("seo->wordpress", null);
+      claim = began ? claim.eq("seo->>site_sending", began) : claim.is("seo->site_sending", null);
+      claim = previous ? claim.eq("seo->site_post->>sent_at", previous.sent_at) : claim.is("seo->site_post", null);
       const { data: rows, error } = await claim.select("id");
       if (error) throw new Error(`could not start sending the article: ${error.message}`);
       if (!rows?.length) throw new Error(busy);
       claimed = true;
-      sent = await sendArticle(
-        source.config,
+      sent = await site.send(
         item.id,
         {
           title: item.title,
@@ -292,12 +283,11 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
           focus_keyword: seo.focus_keyword ?? "",
         },
         previous,
-        fetch,
         () => assertArticleLimit(item.ctx.businessId),
       );
     }
   } catch (err) {
-    const deleted = err instanceof WordPressError && err.kind === "deleted";
+    const deleted = err instanceof SiteError && err.kind === "deleted";
     await logAttempt(item.ctx, { tool: "publish_article", content_id: item.id, refused: (err as Error).message });
     const back = { ...(claimed ? { seo: saved } : {}), ...(stillLive && !deleted ? { status: "published" } : {}) };
     if (Object.keys(back).length) await supabase.from("content_items").update(back).eq("id", item.id);
@@ -315,19 +305,19 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
       .from("content_items")
       .update({
         status: outcome.status,
-        seo: { ...saved, wordpress: sent.post },
+        seo: { ...saved, site_post: sent.post },
         ...(outcome.clearSchedule ? { scheduled_for: null } : {}),
         ...(sent.live_at ? { published_url: url, published_at: outcome.published_at } : {}),
       })
       .eq("id", item.id);
-    if (error) throw new Error(`The article is in WordPress (${url}), but the app could not save that: ${error.message}`);
+    if (error) throw new Error(`The article is on the website (${url}), but the app could not save that: ${error.message}`);
   } else if (stillLive) {
     await supabase.from("content_items").update({ status: "published" }).eq("id", item.id);
   }
   return {
     status: "ok",
     summary: outcome.summary,
-    data: { content_id: item.id, dry_run: !sent, wordpress_status: sent?.post.status ?? null, published_at: outcome.published_at, url },
+    data: { content_id: item.id, dry_run: !sent, site: sent?.post.site ?? null, site_status: sent?.post.status ?? null, published_at: outcome.published_at, url },
   };
 }
 
@@ -350,11 +340,11 @@ async function assertArticleLimit(businessId: string) {
 
 const MAX_CHECKED_POSTS = 20;
 
-// Finds out which articles sent as WordPress drafts have since gone live. Reads WordPress, never writes to it.
-export async function check_wordpress_posts(_params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
+// Finds out which articles sent as drafts have since gone live. Reads the website, never writes to it.
+export async function check_sent_articles(_params: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolResult> {
   if (!ctx) throw new Error("publish tools need the business and task they run for");
-  const source = resolveWordPress(process.env);
-  if (source.mode === "practice") throw new Error("No WordPress site is connected, so there is nothing to check.");
+  const site = resolveSite(process.env);
+  if (!site) throw new Error("No website is connected, so there is nothing to check.");
   const supabase = getSupabase();
   const { data: rows, error } = await supabase
     .from("content_items")
@@ -362,24 +352,24 @@ export async function check_wordpress_posts(_params: Record<string, unknown>, ct
     .eq("business_id", ctx.businessId)
     .eq("kind", "article")
     .neq("status", "published")
-    .eq("seo->wordpress->>site", source.config.site)
-    .neq("seo->wordpress->>status", "deleted")
+    .eq("seo->site_post->>site", site.site)
+    .neq("seo->site_post->>status", "deleted")
     .order("created_at", { ascending: false })
     .limit(MAX_CHECKED_POSTS);
-  if (error) throw new Error(`could not read the articles sent to WordPress: ${error.message}`);
+  if (error) throw new Error(`could not read the articles sent to the website: ${error.message}`);
 
-  await checkEditor(source.config);
+  await site.prepareCheck();
   const posts: { content_id: string; title: string; status: string; url: string | null }[] = [];
   for (const row of rows ?? []) {
     const sent = sentPostFrom(row.seo);
     if (!sent) continue;
     try {
-      const now = await checkSentPost(source.config, sent);
+      const now = await site.check(sent);
       if (now.status !== sent.status || now.live_at) {
         const { error: saveError } = await supabase
           .from("content_items")
           .update({
-            seo: { ...(row.seo as Record<string, unknown>), wordpress: { ...sent, status: now.status, url: now.url } },
+            seo: { ...(row.seo as Record<string, unknown>), site_post: { ...sent, status: now.status, url: now.url } },
             ...(now.live_at ? { status: "published", published_url: now.url, published_at: now.live_at } : {}),
           })
           .eq("id", row.id);
@@ -394,8 +384,8 @@ export async function check_wordpress_posts(_params: Record<string, unknown>, ct
   return {
     status: "ok",
     summary: posts.length
-      ? `Checked ${posts.length} article${posts.length === 1 ? "" : "s"} in WordPress, ${live} now live. ${posts.map((p) => `"${p.title}": ${p.status}`).join("; ")}`
-      : "No articles are waiting in WordPress.",
+      ? `Checked ${posts.length} article${posts.length === 1 ? "" : "s"} on ${site.site.replace(/^https?:\/\//, "")}, ${live} now live. ${posts.map((p) => `"${p.title}": ${p.status}`).join("; ")}`
+      : "No articles are waiting on the website.",
     data: { checked: posts.length, live, posts },
   };
 }
@@ -564,5 +554,5 @@ export const marketingTools = {
   draft_seo_article,
   plan_seo_refresh,
   publish_article,
-  check_wordpress_posts,
+  check_sent_articles,
 };

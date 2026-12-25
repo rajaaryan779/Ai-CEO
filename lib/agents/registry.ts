@@ -72,9 +72,9 @@ export const REGISTRY = {
         run: marketingTools.publish_article,
         public: true,
       },
-      check_wordpress_posts: {
-        params: "{} to check whether articles already sent to WordPress as drafts are live yet. It sends and changes nothing in WordPress",
-        run: marketingTools.check_wordpress_posts,
+      check_sent_articles: {
+        params: "{} to check whether articles already sent to the website as drafts are live yet. It sends and changes nothing on the website",
+        run: marketingTools.check_sent_articles,
         reportOnly: true,
       },
       ingest_product_surface: {
