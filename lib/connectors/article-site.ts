@@ -46,6 +46,15 @@ export function resolveSite(env: Record<string, string | undefined>): ArticleSit
   };
 }
 
+// The address of the connected website; null when there is none or its settings are wrong.
+export function connectedSite(env: Record<string, string | undefined>): string | null {
+  try {
+    return resolveSite(env)?.site ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const host = (site: string) => site.replace(/^https?:\/\//, "");
 
 // Shown on the approval card, so a half-finished setup is a message, not a crash.

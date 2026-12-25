@@ -17,7 +17,7 @@ The sections below are the spec. This is what the code does now; anything not li
   | `seo` | SEO / GEO / AEO Bot | `draft_seo_article`, `plan_seo_refresh` |
   | `creative` | Content & Creative Bot | `draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply` |
   | `scheduler` | Planner & Scheduler Bot | none yet |
-  | `publisher` | Social & CMS Publisher | `publish_article`, `check_wordpress_posts`, `publish_social_post`, `send_newsletter`, `reply_in_community` |
+  | `publisher` | Social & CMS Publisher | `publish_article`, `check_sent_articles`, `publish_social_post`, `send_newsletter`, `reply_in_community` |
   | `analytics` | Meta Ads & Analytics Bot | `report_meta_ads` |
 
 - **Task flow.** The CEO (`lib/agents/ceo.ts`) plans tasks and, for marketing, picks a `bot_id` (only bots with tools). `runDeptTask` (`lib/agents/department.ts`) narrows the tool list to that bot (`botScopeFor` / `scopeDeptToBot`; paused bot = task stays queued), adds its skill file (`lib/marketing/skills/<bot>.md`, today only `intel.md`), uses the bot's own model and key (`resolveAgentModelConfig`, `lib/agents/llm-adapter.ts`), then runs the policy check and the tool. Per-bot "needs approval" and "blocked" tool lists come from Bot Settings.
@@ -131,8 +131,8 @@ Tool names must be unique across the registry (`lib/policy/scopes.ts` maps each 
 | `draft_press_release` | Drafts a release for a human to send | `{headline}` | template → `content_items` draft | Model + `content_items` | No | allow |
 | `draft_seo_article` | SEO/GEO article for a buying search, from the company profile and brand/messaging docs | `{keyword, product_url?, product_name?, angle?}` | built (model, `content_items` kind `article`) | - | No (draft) | allow |
 | `plan_seo_refresh` | Refresh plan for an existing page | `{url, keyword?}` | built (model) | - | No | allow |
-| `publish_article` | Sends an approved article to WordPress | `{content_id}` | WordPress REST (`lib/connectors/wordpress.ts`), practice run until keys are set; a WP draft unless `WORDPRESS_POST_STATUS=publish`; 2 new posts per day | - | **Yes** | needs approval (public scope) |
-| `check_wordpress_posts` | Finds sent drafts that have gone live | `{}` | Reads WordPress, saves the result in `content_items` | - | No | allow |
+| `publish_article` | Sends an approved article to the connected website | `{content_id}` | WordPress or a custom site (`lib/connectors/article-site.ts`), practice run until one is set up; a draft unless the setting says `publish`; 2 new posts per day | - | **Yes** | needs approval (public scope) |
+| `check_sent_articles` | Finds sent drafts that have gone live | `{}` | Reads the website, saves the result in `content_items` | - | No | allow |
 | `draft_campaign_brief` | Creates a `campaigns` row in `draft` | brief fields (§5) | missing (campaigns are created on `/campaigns`) | Supabase | No | allow (founder approval is the campaign approval) |
 | `update_messaging_house` | Proposes a new version of the `messaging` document | `{section, change, evidence}` | missing; the Intelligence Bot's `propose_messaging_house` drafts a whole messaging house plus claims instead | Supabase `documents` | No | needs approval |
 | `draft_content_piece` | Hero/Hub article, script or one-pager | `{format, pillar, segment, campaign_id?}` | missing | Model + `content_items` | No | allow |

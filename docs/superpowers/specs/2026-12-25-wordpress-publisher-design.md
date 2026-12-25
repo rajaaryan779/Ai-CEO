@@ -1,6 +1,6 @@
 # Publisher bot, version 1: WordPress
 
-**Status:** Approved by the founder on 2026-12-25. Not built yet.
+**Status:** Approved by the founder on 2026-12-25 and built. Custom websites were added in [step 2](2026-12-25-custom-website-publishing-design.md), which also renamed `check_wordpress_posts` to `check_sent_articles`.
 **Date:** 2026-12-25
 **Bot:** Social & CMS Publisher (`publisher` in `lib/marketing/bots.ts`)
 

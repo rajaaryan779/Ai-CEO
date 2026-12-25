@@ -17,7 +17,7 @@ import { PUBLIC_TOOLS, REPORT_ONLY_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
 import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
-import { sentPostFrom } from "@/lib/connectors/article-site";
+import { connectedSite, sentPostFrom } from "@/lib/connectors/article-site";
 import { publishableText } from "@/lib/marketing/publishable";
 import { botSkill } from "@/lib/marketing/bot-skills";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
@@ -316,13 +316,13 @@ export async function runDeptTask(taskId: string) {
     if (botId === "publisher") {
       const { data: drafts } = await supabase
         .from("content_items")
-        .select("id, kind, title, status, site_status:seo->site_post->>status")
+        .select("id, kind, title, status, site:seo->site_post->>site, site_status:seo->site_post->>status")
         .eq("business_id", businessId)
         .in("kind", ["article", "social", "newsletter", "community_reply"])
         .or("status.in.(draft,in_review,approved),and(status.eq.published,seo->site_post.not.is.null)")
         .order("created_at", { ascending: false })
         .limit(20);
-      effectiveDescription = `${effectiveDescription}\n\n${publishableText(drafts ?? [])}`;
+      effectiveDescription = `${effectiveDescription}\n\n${publishableText(drafts ?? [], connectedSite(process.env))}`;
     }
     const modelCfg = await resolveAgentModelConfig(businessId, botId ? `marketing:${botId}` : task.agent);
     const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {
