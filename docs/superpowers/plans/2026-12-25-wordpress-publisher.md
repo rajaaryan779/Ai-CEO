@@ -142,9 +142,18 @@ export function check_wordpress_posts(params: Record<string, unknown>, ctx?: Too
 
 ### Task 5: Full testing before the pull request
 
-- [ ] **Step 1:** Run every `*.check.mjs`. Expected: all pass, except any that already failed on the base because a site is blocked here.
-- [ ] **Step 2: Real WordPress.** Run Task 2's cases against the throwaway WordPress (Ubuntu's `wordpress` and `mariadb-server` packages, PHP's built-in server; this was shown to work). State in the pull request which WordPress version was tested.
-- [ ] **Step 3: Browser run** on a private copy with its own database: practice run, then the same article sent as a draft, approved again as an update, published in WordPress, then found by the check. Also: reject, wrong password, and a phone-size screen.
+- [x] **Step 1:** Run every `*.check.mjs`. Expected: all pass, except any that already failed on the base because a site is blocked here.
+- [x] **Step 2: Real WordPress.** Run Task 2's cases against the throwaway WordPress (Ubuntu's `wordpress` and `mariadb-server` packages, PHP's built-in server; this was shown to work). State in the pull request which WordPress version was tested.
+- [x] **Step 3: Browser run** on a private copy with its own database: practice run, then the same article sent as a draft, approved again as an update, published in WordPress, then found by the check. Also: reject, wrong password, and a phone-size screen.
 - [ ] **Step 4:** Test with Aarya's scheduler if it is in the base: a sent article is not queued again; a practice run is.
-- [ ] **Step 5:** Fresh review of the whole branch, fix important findings test-first, repeat Step 1.
+- [x] **Step 5:** Fresh review of the whole branch, fix important findings test-first, repeat Step 1.
 - [ ] **Step 6:** Open a separate draft pull request that lists what was and was not tested.
+
+Done on 2026-12-25 with WordPress 6.4.3 on a private copy. After the team's branches merge, repeat steps 1 to 3, then do steps 4 and 6.
+
+**Added after the review:**
+- Only the first answer to an approval counts (`resolveApproval`, so this applies to every bot), and one article can only be sent by one task at a time. The lock frees itself after 5 minutes if a send crashes.
+- The approval card says when approving would update a post already in WordPress.
+- A lost record is found by the hidden marker, even if the post's address name was changed.
+- The Publisher's list includes live articles, so it can update them.
+- Rejecting an update keeps a live article "published".
