@@ -73,6 +73,7 @@ An article is written, you approve it, and the bot puts it on the WordPress site
 ## 6. Rules
 
 - **No duplicates:** the bot remembers the WordPress post number. Sending again updates that post.
+- **Two clicks, one post:** only the first answer to an approval counts, and an article can only be sent by one task at a time.
 - **Lost replies:** if WordPress does not answer, the bot looks for its own post before sending again. If it cannot be sure, it stops and asks you to check the site.
 - **Never touches other posts:** if another post already uses the same web address name, it stops and tells you.
 - **Edits made in WordPress are kept (added after approval, to confirm):** if someone changed the title or text there, sending again stops and says so.

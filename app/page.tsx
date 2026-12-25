@@ -401,7 +401,7 @@ export default async function Home() {
                         <p className="text-xs text-muted-foreground">
                           Draft{a.draft.channel ? ` for ${a.draft.channel}` : ""}, exactly as it would go out
                         </p>
-                        {a.tool === "publish_article" && <p className="text-xs font-medium">{destinationLine(process.env)}</p>}
+                        {a.tool === "publish_article" && <p className="text-xs font-medium">{destinationLine(process.env, a.draft.seo)}</p>}
                         <p className="font-medium">{a.draft.title}</p>
                         {a.draft.kind === "article" && a.draft.seo && (
                           <p className="text-xs text-muted-foreground">

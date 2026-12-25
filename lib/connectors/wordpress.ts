@@ -41,11 +41,14 @@ export function resolveWordPress(env: Record<string, string | undefined>): WordP
 }
 
 // Shown on the approval card, so a half-finished setup is a message, not a crash.
-export function destinationLine(env: Record<string, string | undefined>): string {
+export function destinationLine(env: Record<string, string | undefined>, seo?: unknown): string {
   try {
     const source = resolveWordPress(env);
     if (source.mode === "practice") return "Practice run: no site connected";
-    return `Goes to: ${source.config.site.replace("https://", "")}, ${source.config.publish ? "live" : "as a draft"}`;
+    const host = source.config.site.replace("https://", "");
+    const sent = sentPostFrom(seo);
+    if (sent && sent.status !== "deleted") return `Updates the post already on ${host}. If it is live, readers see the change straight away.`;
+    return `Goes to: ${host}, ${source.config.publish ? "live" : "as a draft"}`;
   } catch (err) {
     return (err as Error).message;
   }
@@ -54,7 +57,7 @@ export function destinationLine(env: Record<string, string | undefined>): string
 // --- requests ---
 
 // noReply: WordPress gave no clear answer, so a post may or may not have been saved.
-export type WordPressErrorKind = "login" | "permission" | "missing" | "blocked" | "noReply" | "other";
+export type WordPressErrorKind = "login" | "permission" | "missing" | "deleted" | "blocked" | "noReply" | "other";
 
 export class WordPressError extends Error {
   kind: WordPressErrorKind;
@@ -157,6 +160,7 @@ export async function sendArticle(
   a: Article,
   previous: SentPost | null,
   fetchImpl: typeof fetch = fetch,
+  beforeCreate: () => Promise<void> = async () => {},
 ): Promise<SendResult> {
   const call = (method: "GET" | "POST", path: string, body?: object) => wpRequest(c, method, path, body, fetchImpl);
   // The marker is how the bot recognises its own post when a reply was lost.
@@ -178,14 +182,14 @@ export async function sendArticle(
   await checkEditor(c, fetchImpl);
 
   const readPost = async (id: number) => toPost(await call("GET", `/posts/${id}?context=edit`));
-  const findOwn = async (): Promise<WpPost | null> => {
-    const found = await call("GET", `/posts?slug=${encodeURIComponent(slug)}&status=any&context=edit`);
+  const list = async (query: string) => {
+    const found = await call("GET", `/posts?${query}&status=any&context=edit`);
     if (!Array.isArray(found)) throw new WordPressError("noReply", "WordPress sent an unreadable list of posts.");
-    const posts = found.map(toPost);
-    const own = posts.find((p) => p.content.includes(marker));
-    if (!own && posts.length) throw new WordPressError("other", `Another WordPress post already uses the address name "${slug}". Nothing was sent.`);
-    return own ?? null;
+    return found.map(toPost);
   };
+  // The marker finds our post even after someone changed its address name.
+  const findOwn = async () =>
+    (await list(`search=${encodeURIComponent(`ai-ceo:${contentId}`)}`)).find((p) => p.content.includes(marker)) ?? null;
 
   const remembered = previous?.site === c.site ? previous : null;
   let existing: WpPost | null;
@@ -193,15 +197,19 @@ export async function sendArticle(
     try {
       existing = await readPost(remembered.post_id);
     } catch (err) {
-      if (err instanceof WordPressError && err.kind === "missing") throw new WordPressError("missing", DELETED);
+      if (err instanceof WordPressError && err.kind === "missing") throw new WordPressError("deleted", DELETED);
       throw err;
     }
-    if (existing.status === "trash") throw new WordPressError("missing", DELETED);
+    if (existing.status === "trash") throw new WordPressError("deleted", DELETED);
   } else {
     existing = await findOwn();
   }
 
   if (!existing) {
+    if ((await list(`slug=${encodeURIComponent(slug)}`)).length) {
+      throw new WordPressError("other", `Another WordPress post already uses the address name "${slug}". Nothing was sent.`);
+    }
+    await beforeCreate();
     try {
       return result(toPost(await call("POST", "/posts", { ...fields, slug, status: c.publish ? "publish" : "draft" })), true);
     } catch (err) {
@@ -213,7 +221,7 @@ export async function sendArticle(
   }
 
   // Without a saved hash (the app lost its record) only an exact match proves nobody edited it.
-  if (hashOf(existing) !== remembered?.content_hash && !sameWords(existing)) throw new WordPressError("other", EDITED);
+  if (hashOf(existing) !== previous?.content_hash && !sameWords(existing)) throw new WordPressError("other", EDITED);
 
   // Status is only ever sent to take our own draft live; the slug stays, so links keep working.
   const update = c.publish && existing.status === "draft" ? { ...fields, status: "publish" } : fields;
