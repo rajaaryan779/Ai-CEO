@@ -254,6 +254,7 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
   if (readError) throw new Error(`could not read the article's details: ${readError.message}`);
   // wordpress_sending: when a send began, so two approvals can't both create the post.
   const saved = { ...((full?.seo ?? {}) as Record<string, unknown>) };
+  const began = typeof saved.wordpress_sending === "string" ? saved.wordpress_sending : null;
   delete saved.wordpress_sending;
   const seo = saved as Record<string, string>;
   const previous = sentPostFrom(saved);
@@ -265,18 +266,19 @@ export async function publish_article(params: Record<string, unknown>, ctx?: Too
   try {
     const source = resolveWordPress(process.env);
     if (source.mode === "live") {
-      const staleBefore = new Date(Date.now() - SENDING_MINUTES * 60_000).toISOString();
+      const busy = "This article is already being sent to WordPress. Wait a moment, then check the result.";
+      if (began && Date.now() - Date.parse(began) < SENDING_MINUTES * 60_000) throw new Error(busy);
       let claim = supabase
         .from("content_items")
         .update({ seo: { ...saved, wordpress_sending: new Date().toISOString() } })
-        .eq("id", item.id)
-        .or(`seo->>wordpress_sending.is.null,seo->>wordpress_sending.lt."${staleBefore}"`);
-      // The record must still be the one just read, or this would overwrite a newer one.
+        .eq("id", item.id);
+      // Both must still be as just read, or another send got here first. Plain filters only:
+      // the API checks an "or" filter against the changed row, which would never match.
+      claim = began ? claim.eq("seo->>wordpress_sending", began) : claim.is("seo->wordpress_sending", null);
       claim = previous ? claim.eq("seo->wordpress->>sent_at", previous.sent_at) : claim.is("seo->wordpress", null);
-      // The API rejects an "or" filter on an update unless its column is returned too.
-      const { data: rows, error } = await claim.select("id, seo");
+      const { data: rows, error } = await claim.select("id");
       if (error) throw new Error(`could not start sending the article: ${error.message}`);
-      if (!rows?.length) throw new Error("This article is already being sent to WordPress. Wait a moment, then check the result.");
+      if (!rows?.length) throw new Error(busy);
       claimed = true;
       sent = await sendArticle(
         source.config,
