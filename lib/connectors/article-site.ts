@@ -46,10 +46,15 @@ export function resolveSite(env: Record<string, string | undefined>): ArticleSit
   };
 }
 
-// The address of the connected website; null when there is none or its settings are wrong.
-export function connectedSite(env: Record<string, string | undefined>): string | null {
+// A business can move from WordPress to a custom site at the same address, so the kind counts too.
+export type SitePlace = { kind: string; site: string };
+export const samePlace = (a: SitePlace, b: SitePlace) => a.kind === b.kind && a.site === b.site;
+
+// The connected website; null when there is none or its settings are wrong.
+export function connectedSite(env: Record<string, string | undefined>): SitePlace | null {
   try {
-    return resolveSite(env)?.site ?? null;
+    const site = resolveSite(env);
+    return site && { kind: site.kind, site: site.site };
   } catch {
     return null;
   }
@@ -64,7 +69,7 @@ export function destinationLine(env: Record<string, string | undefined>, seo?: u
     if (!site) return "Practice run: no website connected";
     const sent = sentPostFrom(seo);
     const known = sent && sent.status !== "deleted" ? sent : null;
-    if (known?.site === site.site) return `Updates the post already on ${host(site.site)}. If it is live, readers see the change straight away.`;
+    if (known && samePlace(known, site)) return `Updates the post already on ${host(site.site)}. If it is live, readers see the change straight away.`;
     return `Goes to: ${host(site.site)}, ${site.publish ? "live" : "as a draft"}${known ? `. An older copy is on ${host(known.site)}` : ""}`;
   } catch (err) {
     return (err as Error).message;

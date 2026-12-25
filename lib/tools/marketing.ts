@@ -353,6 +353,7 @@ export async function check_sent_articles(_params: Record<string, unknown>, ctx?
     .eq("kind", "article")
     .neq("status", "published")
     .eq("seo->site_post->>site", site.site)
+    .eq("seo->site_post->>kind", site.kind)
     .neq("seo->site_post->>status", "deleted")
     .order("created_at", { ascending: false })
     .limit(MAX_CHECKED_POSTS);

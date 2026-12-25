@@ -25,7 +25,8 @@ export type SentPost = { kind: SiteKind; site: string; post_id: number | string;
 export type SendResult = { post: SentPost; created: boolean; live_at: string | null };
 export type PostState = { status: string; url: string; live_at: string | null };
 
-export const hashWords = (title: string, body: string) => createHash("sha256").update(JSON.stringify([title, body])).digest("hex");
+// Covers everything the bot writes, so an edit to any of it is noticed. null: the site does not show that field.
+export const hashWords = (...fields: (string | null)[]) => createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 
 export const siteMessages = (kind: SiteKind) => {
   const name = SITE_NAME[kind];

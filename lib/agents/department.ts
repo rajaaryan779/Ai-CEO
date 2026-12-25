@@ -316,7 +316,7 @@ export async function runDeptTask(taskId: string) {
     if (botId === "publisher") {
       const { data: drafts } = await supabase
         .from("content_items")
-        .select("id, kind, title, status, site:seo->site_post->>site, site_status:seo->site_post->>status")
+        .select("id, kind, title, status, site_kind:seo->site_post->>kind, site:seo->site_post->>site, site_status:seo->site_post->>status")
         .eq("business_id", businessId)
         .in("kind", ["article", "social", "newsletter", "community_reply"])
         .or("status.in.(draft,in_review,approved),and(status.eq.published,seo->site_post.not.is.null)")

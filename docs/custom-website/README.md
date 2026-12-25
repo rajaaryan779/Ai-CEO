@@ -46,7 +46,7 @@ import { createReceiver } from "../../../lib/receiver.mjs";
 
 export async function POST(request) {
   const response = await createReceiver({ secret: process.env.AI_CEO_SECRET, store: blog })(request);
-  revalidatePath("/blog", "layout"); // readers see changes straight away
+  if (response.ok) revalidatePath("/blog", "layout"); // readers see changes straight away
   return response;
 }
 ```
@@ -81,12 +81,15 @@ export default async function ArticlePage({ params }) {
 }
 ```
 
-`file-store.mjs` keeps one file per article. **Vercel, Netlify and similar hosts don't keep written files.** There, replace it with your database: write the same functions (`get`, `slugTaken`, `save`, `url`, `all`). Give the address name (`slug`) a unique index.
+`file-store.mjs` keeps one file per article. **Vercel, Netlify and similar hosts don't keep written files.** There, replace it with your database: write the same functions (`get`, `slugTaken`, `save`, `url`, `all`). Give the address name (`slug`) a unique index. `save(post, version)` must check the version and write in one transaction with the row locked, and return `false` if `versionOf` the saved row is no longer `version`.
+
+If people edit articles on the site, their edits must go to the same place `get` reads from. That is how Ai-CEO notices them.
 
 ## 3b. Node.js without a framework
 
 ```js
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
 import { fileStore } from "./file-store.mjs";
 import { createReceiver } from "./receiver.mjs";
 
@@ -96,13 +99,12 @@ const receive = createReceiver({ secret: process.env.AI_CEO_SECRET, store: blog 
 createServer(async (req, res) => {
   if (req.url !== "/api/ai-ceo") return res.writeHead(404).end();
   try {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
     const answer = await receive(
       new Request("http://site/api/ai-ceo", {
         method: req.method,
         headers: req.headers,
-        body: req.method === "POST" ? Buffer.concat(chunks) : undefined,
+        body: req.method === "POST" ? Readable.toWeb(req) : undefined,
+        duplex: "half",
       }),
     );
     res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(await answer.text());
@@ -124,17 +126,21 @@ Accept `POST` with JSON at one address.
 | Message | What to do |
 |---|---|
 | `{"action":"get","id"}` | Answer with the saved article, or `{"post":null}` if there has never been one |
-| `{"action":"save","id","status","article"}` | Save under `id`, replacing the old version. `status` is `draft` or `published`; if it is missing, keep the current one. Keep the old address name on updates |
+| `{"action":"save","id","status","article","expects"}` | Save under `id`, replacing the old version, but only if `expects` is still the current `version` (`null` means there must be no article yet). Otherwise answer `412` and save nothing. `status` is `draft` or `published`; if it is missing, keep the current one. Keep the old address name on updates |
 
 `article` has `title`, `html`, `slug`, `seo_title`, `meta_description` and `focus_keyword`.
 
 Always answer `200` with the article as it is now:
 
 ```json
-{ "post": { "id": "…", "status": "draft", "url": "https://example.com/blog/…", "title": "…", "html": "…", "published_at": null } }
+{ "post": { "id": "…", "status": "draft", "url": "https://example.com/blog/…", "title": "…", "html": "…", "slug": "…", "seo_title": "…", "meta_description": "…", "focus_keyword": "…", "published_at": null, "version": "…" } }
 ```
 
-- Return the `title` and `html` you really have saved. That is how Ai-CEO notices that a person edited the article, and leaves it alone.
+- Return the text you really have saved, in every field. That is how Ai-CEO notices that a person edited the article, and leaves it alone.
+- `version` is any text that changes whenever anything about the article changes, such as a hash or a counter.
+- Never show drafts or deleted articles to readers.
+- `status` is one lowercase word.
+- If you can't read your saved articles, answer `500`. `{"post":null}` means there is no article.
 - `published_at` is an ISO date once the article is live.
 - Use the status `deleted` for an article someone removed.
 - Answer `409` if another article already uses the address name.

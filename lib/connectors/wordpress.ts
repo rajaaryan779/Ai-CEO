@@ -83,12 +83,15 @@ export async function wpRequest(
 
 // --- sending an article once ---
 
-type WpPost = { id: number; status: string; link: string; slug: string; date_gmt: string | null; title: string; content: string };
+type WpPost = { id: number; status: string; link: string; slug: string; date_gmt: string | null; title: string; content: string; excerpt: string | null; seo: (string | null)[] };
 
 const { unsure: UNSURE, edited: EDITED, deleted: DELETED } = siteMessages("wordpress");
 
+const SEO_FIELDS = ["rank_math_title", "rank_math_description", "rank_math_focus_keyword"] as const;
+const textOrNull = (v: unknown) => (typeof v === "string" ? v : null);
+
 function toPost(raw: unknown): WpPost {
-  const p = raw as { id?: unknown; status?: unknown; link?: unknown; slug?: unknown; date_gmt?: unknown; title?: { raw?: unknown }; content?: { raw?: unknown } } | null;
+  const p = raw as { id?: unknown; status?: unknown; link?: unknown; slug?: unknown; date_gmt?: unknown; title?: { raw?: unknown }; content?: { raw?: unknown }; excerpt?: { raw?: unknown }; meta?: Record<string, unknown> } | null;
   if (typeof p?.id !== "number" || typeof p.status !== "string" || typeof p.title?.raw !== "string" || typeof p.content?.raw !== "string") {
     throw new SiteError("noReply", "WordPress sent a reply that is not a post.");
   }
@@ -100,10 +103,12 @@ function toPost(raw: unknown): WpPost {
     date_gmt: typeof p.date_gmt === "string" ? p.date_gmt : null,
     title: p.title.raw,
     content: p.content.raw,
+    excerpt: textOrNull(p.excerpt?.raw),
+    seo: SEO_FIELDS.map((f) => textOrNull(p.meta?.[f])), // null unless the site shows them
   };
 }
 
-const hashOf = (p: { title: string; content: string }) => hashWords(p.title, p.content);
+const hashOf = (p: Pick<WpPost, "title" | "content" | "excerpt" | "seo">) => hashWords(p.title, p.content, p.excerpt, ...p.seo);
 
 function liveAt(p: WpPost): string | null {
   if (p.status !== "publish") return null;
@@ -134,10 +139,12 @@ export async function sendArticle(
   const fields = {
     title: a.title.trim(), // WordPress trims it too, and the words are compared later
     content: `${a.html}\n${marker}`,
-    excerpt: a.meta_description,
+    excerpt: a.meta_description.trim(),
     meta: { rank_math_title: a.seo_title, rank_math_description: a.meta_description, rank_math_focus_keyword: a.focus_keyword },
   };
-  const sameWords = (p: WpPost) => hashOf(p) === hashOf(fields);
+  // Details the site doesn't show can't be compared, so they are left out.
+  const sameWords = (p: WpPost) =>
+    hashOf(p) === hashOf({ ...fields, excerpt: p.excerpt === null ? null : fields.excerpt, seo: SEO_FIELDS.map((f, i) => (p.seo[i] === null ? null : fields.meta[f])) });
   const result = (p: WpPost, created: boolean): SendResult => ({
     post: { kind: "wordpress", site: c.site, post_id: p.id, status: p.status, url: p.link, content_hash: hashOf(p), sent_at: new Date().toISOString() },
     created,

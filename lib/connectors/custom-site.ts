@@ -40,10 +40,14 @@ export function signedHeaders(secret: string, body: string, seconds = Math.floor
   };
 }
 
-type SitePost = { status: string; url: string; title: string; html: string; published_at: string | null };
+// version: the site's own mark for what it has saved now; it is sent back with a save.
+type SitePost = Omit<Article, "slug"> & { status: string; url: string; published_at: string | null; version: string };
+const WORDS = ["title", "html", "seo_title", "meta_description", "focus_keyword"] as const;
+const hashOf = (p: Omit<Article, "slug">) => hashWords(...WORDS.map((f) => p[f]));
 
 const { unsure: UNSURE, edited: EDITED, deleted: DELETED } = siteMessages("custom");
 const UNREADABLE = "Your website sent an unreadable reply. Check that its Ai-CEO receiver is installed.";
+const CHANGED = "The article changed on your website while it was being sent.";
 const SLUG_TAKEN = "Another article on your website already uses this address name.";
 const isWebAddress = (v: unknown): v is string => typeof v === "string" && URL.canParse(v) && /^https?:$/.test(new URL(v).protocol);
 
@@ -71,6 +75,7 @@ async function request(c: CustomSiteConfig, id: string, message: object, fetchIm
   if (res.status === 403) throw new SiteError("permission", "Your website did not allow the request. A firewall may be blocking it.");
   if (res.status === 404 || res.status === 405) throw new SiteError("missing", "The Ai-CEO receiver was not found on your website. Check BLOG_SITE_URL.");
   if (res.status >= 500) throw new SiteError("noReply", `Your website had a problem (error ${res.status}).`);
+  if (res.status === 412) throw new SiteError("other", CHANGED);
   if (res.status === 409) throw new SiteError("other", SLUG_TAKEN);
   if (!res.ok) throw new SiteError("other", `Your website refused the article (error ${res.status}).`);
 
@@ -81,17 +86,20 @@ async function request(c: CustomSiteConfig, id: string, message: object, fetchIm
     throw new SiteError("noReply", UNREADABLE);
   }
   if (post === null) return null;
-  if (!post || post.id !== id || typeof post.status !== "string" || typeof post.title !== "string" || typeof post.html !== "string") {
+  // The status is shown to the bot later, so only a plain word is accepted.
+  if (!post || post.id !== id || typeof post.status !== "string" || !/^[a-z_-]{1,20}$/.test(post.status) || typeof post.version !== "string") {
     throw new SiteError("noReply", UNREADABLE);
   }
-  const live = post.status === "published";
+  const words = Object.fromEntries(WORDS.map((f) => [f, post[f]]));
+  if (Object.values(words).some((w) => typeof w !== "string")) throw new SiteError("noReply", UNREADABLE);
+  const live = post.status === "published" || post.status === "publish";
   if (live && !isWebAddress(post.url)) throw new SiteError("noReply", UNREADABLE);
   return {
+    ...(words as Omit<Article, "slug">),
     status: live ? "publish" : post.status,
     url: isWebAddress(post.url) ? post.url : "",
-    title: post.title,
-    html: post.html,
     published_at: typeof post.published_at === "string" ? post.published_at : null,
+    version: post.version,
   };
 }
 
@@ -110,7 +118,7 @@ export async function sendToCustomSite(
   beforeCreate: () => Promise<void> = async () => {},
 ): Promise<SendResult> {
   const article = { ...a, title: a.title.trim(), slug: a.slug || `article-${contentId}` };
-  const wanted = hashWords(article.title, article.html);
+  const wanted = hashOf(article);
   const read = () => request(c, contentId, { action: "get" }, fetchImpl);
   const result = (p: SitePost, created: boolean): SendResult => ({
     post: {
@@ -119,7 +127,7 @@ export async function sendToCustomSite(
       post_id: contentId,
       status: p.status,
       url: p.url,
-      content_hash: hashWords(p.title, p.html),
+      content_hash: hashOf(p),
       sent_at: new Date().toISOString(),
     },
     created,
@@ -132,7 +140,7 @@ export async function sendToCustomSite(
   }
   if (existing) {
     // Without a saved hash (the app lost its record) only an exact match proves nobody edited it.
-    const now = hashWords(existing.title, existing.html);
+    const now = hashOf(existing);
     if (now !== previous?.content_hash && now !== wanted) throw new SiteError("other", EDITED);
   } else {
     await beforeCreate();
@@ -141,16 +149,18 @@ export async function sendToCustomSite(
   // Status is only ever sent for a new article or to take our own draft live.
   const status = existing ? (c.publish && existing.status === "draft" ? "published" : undefined) : c.publish ? "published" : "draft";
   try {
-    const saved = await request(c, contentId, { action: "save", status, article }, fetchImpl);
+    const saved = await request(c, contentId, { action: "save", status, article, expects: existing?.version ?? null }, fetchImpl);
     if (!saved) throw new SiteError("noReply", UNREADABLE);
     return result(saved, !existing);
   } catch (err) {
     if (err instanceof SiteError && err.message === SLUG_TAKEN) {
       throw new SiteError("other", `Another article on your website already uses the address name "${article.slug}". Nothing was sent.`);
     }
-    if (!isNoReply(err)) throw err;
+    const changed = err instanceof SiteError && err.message === CHANGED;
+    if (!changed && !isNoReply(err)) throw err;
     const now = await read().catch(() => null);
-    if (!now || hashWords(now.title, now.html) !== wanted) throw new SiteError("noReply", UNSURE);
+    if (now?.status === "deleted") throw new SiteError("deleted", DELETED);
+    if (!now || hashOf(now) !== wanted) throw changed ? new SiteError("other", EDITED) : new SiteError("noReply", UNSURE);
     return result(now, !existing);
   }
 }
