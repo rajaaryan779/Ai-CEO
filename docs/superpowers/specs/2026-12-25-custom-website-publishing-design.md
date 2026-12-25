@@ -14,6 +14,12 @@ Not every business has a WordPress website, and an article may also belong on si
 - **Same rules for both:** approval first, no duplicates, a person's edits are never overwritten, "published" only when live, 2 new articles a day.
 - **Everywhere else:** approved articles can be copied or downloaded from the Campaigns page. If the article is already live, the page says that a full copy elsewhere can compete with it in Google.
 
+## Ready code for site owners
+
+Next.js, Node.js, PHP, Laravel, Django and Flask. `lib/connectors/receivers.check.mjs` sends articles to the plain PHP and Python receivers with the app's own code. Run it with an address, secret and database file to check a Laravel, Django or Flask site the same way.
+
+Shopify, Webflow, Ghost and DEV come later.
+
 ## Approaches considered
 
 | Approach | Why not |

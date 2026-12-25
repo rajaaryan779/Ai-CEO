@@ -2,6 +2,15 @@
 
 Ai-CEO can send approved articles to any website that can run a small piece of code: Next.js, Node.js, PHP, Python and so on. A developer adds a receiver to the site once. After that, publishing works the same way as with WordPress: you approve, the article arrives, and sending it again updates the same article.
 
+| Your site | Ready code |
+|---|---|
+| Next.js | [Step 3a](#3a-nextjs-app-router) |
+| Node.js, Express | [Step 3b](#3b-nodejs-without-a-framework) |
+| PHP | [`php`](php/README.md) |
+| Laravel | [`laravel`](laravel/README.md) |
+| Python: Django, Flask | [`python`](python/README.md) |
+| Anything else | Write it from [step 3c](#3c-any-other-language) |
+
 If you can't add code to the site (Medium, a guest blog), use **Campaigns > Articles ready to copy** instead.
 
 ## 1. Make a secret
@@ -118,6 +127,8 @@ createServer(async (req, res) => {
 In Express, use `express.raw({ type: "application/json" })` on this route and pass `req.body` as the body. The signature covers the exact text that was sent, so a body that was already parsed won't match.
 
 ## 3c. Any other language
+
+PHP, Laravel and Python have ready code, see the table at the top. This is for the rest.
 
 Accept `POST` with JSON at one address.
 

@@ -200,7 +200,7 @@ supabase/migrations/   Schema migrations + seed.sql
   `WORDPRESS_APP_PASSWORD`; an Application Password from the user's profile) as
   a draft, or live with `WORDPRESS_POST_STATUS=publish`; at most 2 new posts a
   day. The WordPress user needs the Editor role. Other websites (Next.js,
-  Node.js, PHP) use `BLOG_SITE_URL` and `BLOG_SITE_SECRET` with a small receiver,
+  Node.js, PHP, Laravel, Python) use `BLOG_SITE_URL` and `BLOG_SITE_SECRET` with a small receiver,
   see [`docs/custom-website`](docs/custom-website/README.md).
   `check_sent_articles` finds drafts that have since gone live. Without the
   settings it is a practice run, and approved articles can be copied from the
