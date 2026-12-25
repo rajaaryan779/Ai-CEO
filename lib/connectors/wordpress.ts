@@ -187,7 +187,7 @@ export async function sendArticle(
   const marker = `<!-- ai-ceo:${contentId} -->`;
   const slug = a.slug || `article-${contentId}`;
   const fields = {
-    title: a.title,
+    title: a.title.trim(), // WordPress trims it too, and the words are compared later
     content: `${a.html}\n${marker}`,
     excerpt: a.meta_description,
     meta: { rank_math_title: a.seo_title, rank_math_description: a.meta_description, rank_math_focus_keyword: a.focus_keyword },

@@ -24,6 +24,7 @@
 
 - The marker comment and FAQ code are saved unchanged for an Editor. Drafts are found by slug with `status=any`, and leaving out `status` keeps a live post live.
 - **An Author account loses the FAQ `<script>` tag, and its code then shows as visible text in the article.** It also cannot see or edit other people's drafts.
+- WordPress trims spaces around a title.
 - **A wrong password on the post list returns 400, not 401.** `GET /users/me?context=edit` returns 401 and also lists the account's permissions.
 - A post in the bin still answers 200 with status `trash`, and is not found by its old slug.
 - WordPress quietly adds `-2` to a slug that is already taken.
@@ -51,21 +52,21 @@ export function resolveWordPress(env: Record<string, string | undefined>): WordP
 export function destinationLine(env: Record<string, string | undefined>): string;
 export type WpPost = { id: number; status: string; link: string; slug: string; date_gmt: string | null;
   title: { raw: string }; content: { raw: string } };
-export class WordPressError extends Error { kind: "login" | "permission" | "missing" | "timeout" | "blocked" | "other" }
+export class WordPressError extends Error { kind: "login" | "permission" | "missing" | "blocked" | "noReply" | "other" }
 export function wpRequest(c: WordPressConfig, method: "GET" | "POST", path: string, body?: object,
   fetchImpl?: typeof fetch): Promise<unknown>;
 ```
 
-- [ ] **Step 1: Write the failing checks**
+- [x] **Step 1: Write the failing checks**
   - No settings gives `{ mode: "practice" }`. Each one or two of three throws, naming every missing setting.
   - `http://`, `localhost` and IP addresses throw `/public https/`. A trailing slash is removed.
   - `destinationLine`: `"Practice run: no site connected"`, `"Goes to: example.com, as a draft"`, `"Goes to: example.com, live"`, and the settings message (not a throw) when half set up.
-  - 401 is `login`, 403 is `permission`, 404 is `missing`, an aborted request is `timeout`, 301 and non-JSON 200 are `blocked`.
+  - 401 is `login`, 403 is `permission`, 404 is `missing`, 301 is `blocked`. No answer, any 5xx and a non-JSON 200 are `noReply`, because the post may have been saved.
   - For every error, neither the password nor its Base64 form is in `message`, even when the fake server echoes it.
-- [ ] **Step 2:** Run `node lib/connectors/wordpress.check.mjs`. Expected: FAIL, `resolveWordPress` is not exported.
-- [ ] **Step 3: Implement.** Reuse `isPublicHttpsUrl` from `../marketing/seo.ts`. Timeout 20 seconds. Build messages from our own text only, never from the response body.
-- [ ] **Step 4:** Run it again. Expected: exit 0.
-- [ ] **Step 5:** Commit `feat(publisher): WordPress settings and safe requests`.
+- [x] **Step 2:** Run `node lib/connectors/wordpress.check.mjs`. Expected: FAIL, `resolveWordPress` is not exported.
+- [x] **Step 3: Implement.** Reuse `isPublicHttpsUrl` from `../marketing/seo.ts`. Timeout 20 seconds. Build messages from our own text only, never from the response body.
+- [x] **Step 4:** Run it again. Expected: exit 0.
+- [x] **Step 5:** Commit `feat(publisher): WordPress settings and safe requests`.
 
 ### Task 2: Send once, update safely
 
@@ -85,11 +86,11 @@ export function sendArticle(c: WordPressConfig, contentId: string, a: Article, p
 0. Before anything else, read `/users/me?context=edit`. 401: wrong login. Without both `edit_others_posts` and `unfiltered_html`: stop with "This WordPress account needs the Editor role". Send nothing.
 1. The body sent is the article plus `<!-- ai-ceo:{contentId} -->`. That marker is how the bot recognises its own post. `content_hash` is SHA-256 of the title and content that WordPress returns.
 2. If `previous` is for this site, read `/posts/{id}?context=edit`. Missing or `trash`: stop. No marker, or a different hash: stop.
-3. Otherwise read `/posts?slug={slug}&status=any&context=edit`. Our marker: continue with that post, with no saved hash to compare. Someone else's post: stop. None: create.
+3. Otherwise read `/posts?slug={slug}&status=any&context=edit`. Our marker: continue only if its title and text are exactly what would be sent, because without a saved hash nothing else proves that nobody edited it. Someone else's post: stop. None: create.
 4. Update sends `status: "publish"` only when `publish` is on and the post is a draft. Otherwise it leaves `status` out.
-5. If a create times out, repeat step 3's read once. Our post found: success with `created: true`. Not found, or the read fails: throw "WordPress did not answer, so the article may or may not be there. Check the site before trying again."
+5. If a create gets no clear reply, repeat step 3's read once. Our post found: success with `created: true`. Not found, or the read fails: throw "WordPress did not answer, so the article may or may not be there. Check the site before trying again."
 
-- [ ] **Step 1: Write the failing checks** with an in-memory fake WordPress that records every request:
+- [x] **Step 1: Write the failing checks** with an in-memory fake WordPress that records every request:
   - Wrong login and an Author account each stop before any write request. The fake answers 400 on the post list for a wrong login, as the real one does.
   - If WordPress returns a different slug from the one asked for, the summary shows the real link.
   - First send creates one draft, `created: true`, `live_at: null`. With `publish: true`, `status` is `publish` and `live_at` is the post's date.
@@ -100,10 +101,10 @@ export function sendArticle(c: WordPressConfig, contentId: string, a: Article, p
   - Deleted and trashed: throws `/deleted in WordPress/`, nothing created.
   - Updating a live post sends no `status`. A `private` or `future` post is not live.
   - `previous` from another site is ignored.
-- [ ] **Step 2:** Run the check. Expected: FAIL, `sendArticle` is not exported.
-- [ ] **Step 3: Implement**, and remove `createWordPressPost` once Task 3 no longer uses it.
-- [ ] **Step 4:** Run the check. Expected: exit 0.
-- [ ] **Step 5:** Commit `feat(publisher): send each article to WordPress once`.
+- [x] **Step 2:** Run the check. Expected: FAIL, `sendArticle` is not exported.
+- [x] **Step 3: Implement**, (`createWordPressPost` stays until Task 3 replaces it).
+- [x] **Step 4:** Run the check. Expected: exit 0.
+- [x] **Step 5:** Commit `feat(publisher): send each article to WordPress once`.
 
 ### Task 3: Truthful status in the app
 
