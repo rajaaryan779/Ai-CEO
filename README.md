@@ -198,5 +198,11 @@ supabase/migrations/   Schema migrations + seed.sql
   a page on the company website and writes a refresh plan. `publish_article`
   sends an approved article to WordPress (`WORDPRESS_URL`, `WORDPRESS_USER`,
   `WORDPRESS_APP_PASSWORD`; an Application Password from the user's profile) as
-  a draft, or live with `WORDPRESS_POST_STATUS=publish`; at most 2 a day. Track
+  a draft, or live with `WORDPRESS_POST_STATUS=publish`; at most 2 new posts a
+  day. The WordPress user needs the Editor role. Other websites (Next.js,
+  Node.js, PHP, Laravel, Python) use `BLOG_SITE_URL` and `BLOG_SITE_SECRET` with a small receiver,
+  see [`docs/custom-website`](docs/custom-website/README.md).
+  `check_sent_articles` finds drafts that have since gone live. Without the
+  settings it is a practice run, and approved articles can be copied from the
+  Campaigns page to any other site. Track
   organic clicks and organic leads on the Data page.

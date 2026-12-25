@@ -72,6 +72,11 @@ export const REGISTRY = {
         run: marketingTools.publish_article,
         public: true,
       },
+      check_sent_articles: {
+        params: "{} to check whether articles already sent to the website as drafts are live yet. It sends and changes nothing on the website",
+        run: marketingTools.check_sent_articles,
+        reportOnly: true,
+      },
       ingest_product_surface: {
         params: "{url?, summary, title?} to index product facts into hybrid knowledge chunks",
         run: intelligenceTools.ingest_product_surface,

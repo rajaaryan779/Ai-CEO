@@ -107,7 +107,7 @@ const BOTS: BotNode[] = [
     x: 310,
     y: 485,
     status: "awaiting",
-    tools: ["publish_article", "publish_social_post", "send_newsletter", "reply_in_community"],
+    tools: ["publish_article", "check_sent_articles", "publish_social_post", "send_newsletter", "reply_in_community"],
     inputs: "Founder-approved content_items + Policy Gate pass",
     outputs: "Live posts, IndexNow pings, PDF / Word (.docx) exports",
     collaboratesWith: ["Planner & Scheduler Bot", "Ads & Analytics Bot"],

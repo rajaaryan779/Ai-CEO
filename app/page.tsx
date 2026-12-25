@@ -49,6 +49,7 @@ import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { SiteHeader } from "@/components/site-header";
 import { KPIS } from "@/lib/kpis/metrics";
+import { destinationLine } from "@/lib/connectors/article-site";
 import { htmlToText } from "@/lib/marketing/seo";
 import { parseProfile, runwayMonths } from "@/lib/company/profile";
 import { Sparkline } from "@/components/sparkline";
@@ -400,6 +401,7 @@ export default async function Home() {
                         <p className="text-xs text-muted-foreground">
                           Draft{a.draft.channel ? ` for ${a.draft.channel}` : ""}, exactly as it would go out
                         </p>
+                        {a.tool === "publish_article" && <p className="text-xs font-medium">{destinationLine(process.env, a.draft.seo)}</p>}
                         <p className="font-medium">{a.draft.title}</p>
                         {a.draft.kind === "article" && a.draft.seo && (
                           <p className="text-xs text-muted-foreground">

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Megaphone, NotebookPen, Plug, Rocket, Flag } from "lucide-react";
+import { ArrowRight, Copy, Megaphone, NotebookPen, Plug, Rocket, Flag } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/server";
 import { KPIS } from "@/lib/kpis/metrics";
 import { HIT_PCT, progressPct } from "@/lib/campaigns/math";
@@ -10,6 +10,8 @@ import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { CampaignActions, CampaignBriefForm } from "@/components/campaign-forms";
 import { RunExecutivesButton } from "@/components/run-executives-button";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
+import { CopyArticleList } from "@/components/copy-article-list";
+import { copyArticle } from "@/lib/marketing/copy-article";
 import { departmentFor } from "@/lib/agents/recommendations";
 import { servesDepartment } from "@/lib/mcp/names";
 
@@ -105,7 +107,7 @@ export default async function CampaignsPage() {
     .maybeSingle();
   if (!business) return <p className="p-10 text-center text-muted-foreground">No business seeded yet.</p>;
 
-  const [{ data: rows }, { data: snapshots }, { data: review }, { data: mcpServers }] = await Promise.all([
+  const [{ data: rows }, { data: snapshots }, { data: review }, { data: mcpServers }, { data: articles }] = await Promise.all([
     supabase.from("campaigns").select("*").eq("business_id", business.id).order("created_at", { ascending: false }).limit(40),
     supabase
       .from("kpi_snapshots")
@@ -126,7 +128,21 @@ export default async function CampaignsPage() {
       .select("id, name, departments, status, mcp_tools(permission)")
       .eq("business_id", business.id)
       .order("created_at", { ascending: true }),
+    // Approved only: copying an article out is publishing it too.
+    supabase
+      .from("content_items")
+      .select("id, title, body, seo, status, published_url")
+      .eq("business_id", business.id)
+      .eq("kind", "article")
+      .in("status", ["approved", "published"])
+      .order("created_at", { ascending: false })
+      .limit(10),
   ]);
+  const copyRows = (articles ?? []).map((a) => ({
+    ...copyArticle(a),
+    id: a.id as string,
+    live_url: a.status === "published" ? (a.published_url as string | null) : null,
+  }));
   const marketingServers = (mcpServers ?? []).filter((s) => servesDepartment(s.departments ?? [], "marketing"));
   const reviewBody = (review?.body ?? {}) as {
     findings?: { title: string; detail: string; severity: string }[];
@@ -271,6 +287,24 @@ export default async function CampaignsPage() {
           </CardHeader>
           <CardContent>
             <CampaignBriefForm metrics={KPIS.map((k) => ({ value: k.metric, label: k.label }))} />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Copy className="size-4 text-muted-foreground" aria-hidden />
+              Articles ready to copy
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {copyRows.length ? (
+              <CopyArticleList articles={copyRows} />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No approved articles yet. Once you approve one, copy it from here to any website, such as Medium or a guest blog.
+              </p>
+            )}
           </CardContent>
         </Card>
 

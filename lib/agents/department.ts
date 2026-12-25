@@ -17,6 +17,8 @@ import { PUBLIC_TOOLS, REPORT_ONLY_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
 import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
+import { connectedSite, sentPostFrom } from "@/lib/connectors/article-site";
+import { publishableText } from "@/lib/marketing/publishable";
 import { botSkill } from "@/lib/marketing/bot-skills";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
 import { parseMcpToolName } from "@/lib/mcp/names";
@@ -311,6 +313,17 @@ export async function runDeptTask(taskId: string) {
       const customNote = botCfg?.system_prompt_override?.trim();
       effectiveDescription = `[Assigned Bot: ${botCfg?.display_name ?? botId}${customNote ? ` | Instructions: ${customNote}` : ""}]\n${task.description}`;
     }
+    if (botId === "publisher") {
+      const { data: drafts } = await supabase
+        .from("content_items")
+        .select("id, kind, title, status, site_kind:seo->site_post->>kind, site:seo->site_post->>site, site_status:seo->site_post->>status")
+        .eq("business_id", businessId)
+        .in("kind", ["article", "social", "newsletter", "community_reply"])
+        .or("status.in.(draft,in_review,approved),and(status.eq.published,seo->site_post.not.is.null)")
+        .order("created_at", { ascending: false })
+        .limit(20);
+      effectiveDescription = `${effectiveDescription}\n\n${publishableText(drafts ?? [], connectedSite(process.env))}`;
+    }
     const modelCfg = await resolveAgentModelConfig(businessId, botId ? `marketing:${botId}` : task.agent);
     const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {
       await supabase.from("events").insert({
@@ -523,17 +536,33 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     .maybeSingle();
   const action = chosenEvent?.payload as DeptAction | undefined;
 
+  if (approved && !action) throw new Error("no recorded tool choice to approve");
+  const loaded = approved ? await deptWithMcp(task.agent, businessId) : null;
+
+  // Only one answer counts: a second click, or a second tab, finds the task already taken.
+  const { data: claimed, error: claimError } = await supabase
+    .from("tasks")
+    .update({ status: "running" })
+    .eq("id", taskId)
+    .eq("status", "needs_approval")
+    .select("id");
+  if (claimError) throw new Error(`could not record the decision: ${claimError.message}`);
+  if (!claimed?.length) throw new Error("this approval was already answered");
+
   // The founder's decision on a held draft is the content review.
   const contentId = action?.params?.content_id;
   if (typeof contentId === "string" && !parseMcpToolName(action!.tool)) {
+    const { data: held } = await supabase.from("content_items").select("seo").eq("id", contentId).eq("business_id", businessId).maybeSingle();
+    // Rejecting an update doesn't take a live article down.
+    const rejected = sentPostFrom(held?.seo)?.status === "publish" ? "published" : "rejected";
     await supabase
       .from("content_items")
-      .update({ status: approved ? "approved" : "rejected" })
+      .update({ status: approved ? "approved" : rejected })
       .eq("id", contentId)
       .eq("business_id", businessId);
   }
 
-  if (!approved) {
+  if (!approved || !action || !loaded) {
     const result = { ok: false, reason: "rejected by human" };
     await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
     await supabase.from("events").insert({
@@ -545,9 +574,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     });
     return { status: "failed" as const, result };
   }
-
-  if (!action) throw new Error("no recorded tool choice to approve");
-  const { dept, mcp } = await deptWithMcp(task.agent, businessId);
+  const { dept, mcp } = loaded;
 
   const fail = async (type: string, payload: Record<string, unknown>, reason: string) => {
     const result = { ok: false, reason };

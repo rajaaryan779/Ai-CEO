@@ -12,7 +12,14 @@
 This spec is mostly a plan. The Social & CMS Publisher bot (`publisher` in `lib/marketing/bots.ts`) has four public tools in `lib/tools/marketing.ts`. Each takes `{content_id}` of an approved draft, goes through `checkPolicy` (publish gate, claims check, `publish_gate` event) and `assertSignedOff` (for regulated businesses), and logs a `publish_attempt` event.
 
 **Built**
-- **`publish_article`:** WordPress REST `POST /wp-json/wp/v2/posts` with Rank Math meta (`lib/connectors/wordpress.ts`). Credentials come from env (`WORDPRESS_URL`, `WORDPRESS_USER`, `WORDPRESS_APP_PASSWORD`; the post is a draft unless `WORDPRESS_POST_STATUS=publish`). Limit: 2 per day. Without keys it is a dry run.
+- **`publish_article`:** sends an approved article to the one connected website (`lib/connectors/article-site.ts`): WordPress (`wordpress.ts`) or a custom site such as Next.js or Node.js (`custom-site.ts`). Not yet tested on a live site.
+  - **Custom site settings:** `BLOG_SITE_URL`, `BLOG_SITE_SECRET`, `BLOG_SITE_POST_STATUS`. The site needs a small receiver: [`docs/custom-website`](../custom-website/README.md).
+  - **WordPress settings:** `WORDPRESS_URL`, `WORDPRESS_USER`, `WORDPRESS_APP_PASSWORD`. The account needs the **Editor** role. Posts arrive as WordPress drafts unless `WORDPRESS_POST_STATUS=publish`.
+  - **Four results:** practice run (no settings, article stays approved), draft on the website (stays approved), live (published, with its link), or failed with a reason. Only a live article is marked published.
+  - **Safety:** the post is remembered in `content_items.seo.site_post`, so sending again updates the same post. It stops if the post was edited or deleted on the website, or if another post uses the same slug. Limit: 2 new posts a day; updates and practice runs don't count.
+- **`check_sent_articles`:** reads articles sent earlier and marks the ones that have gone live as published.
+- **Articles ready to copy** (Campaigns page): approved articles to copy or download for any other website (`lib/marketing/copy-article.ts`).
+- **Finding the draft:** the Publisher's task prompt lists the newest 20 unpublished drafts (`lib/marketing/publishable.ts`).
 - **`publish_social_post`:** **LinkedIn only**, text only (`lib/connectors/linkedin.ts`, env `LINKEDIN_ACCESS_TOKEN` / `LINKEDIN_AUTHOR_URN`). Limit: 2 posts per channel per UTC day. Any other channel fails with "no … connector yet".
 - **`send_newsletter`:** sends through Resend (`lib/connectors/email.ts`, `RESEND_API_KEY` / `NEWSLETTER_FROM`) to consented, non-suppressed subscribers, with signed unsubscribe links (`lib/connectors/unsubscribe.ts`, `app/api/unsubscribe`) and the postal address.
 - **`reply_in_community`:** always a dry run (`lib/connectors/community.ts`).
@@ -25,7 +32,7 @@ This spec is mostly a plan. The Social & CMS Publisher bot (`publisher` in `lib/
 
 **Not built yet**
 - **Social:** the `social_accounts` table and the social OAuth routes, the `lib/connectors/social/` `SocialConnector`, and the X and Instagram connectors. LinkedIn images and documents.
-- **CMS:** the `lib/connectors/cms/` adapters (Ghost, Webflow, MDX PR) and WordPress `featured_media`.
+- **CMS:** the `lib/connectors/cms/` adapters (Ghost, Webflow, Shopify, DEV, MDX PR) and WordPress `featured_media`.
 - **Tools:** `schedule_social_post`, `generate_og_asset`, `submit_indexnow`.
 - **Data and workflows:** `external_id`, `json_ld`, `geo_score`, the `scheduled` / `publishing` statuses, `social_metrics`, `workflows/social-publish.ts`, `token-refresh.ts`, `social-metrics.ts`, and the GA4 Measurement Protocol.
 
