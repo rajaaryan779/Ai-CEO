@@ -1,4 +1,5 @@
 // Relative import only, so wordpress.check.mjs can run this file directly.
+import { createHash } from "node:crypto";
 import { isPublicHttpsUrl } from "../marketing/seo.ts";
 
 // WordPress REST API: create a post (https://developer.wordpress.org/rest-api/reference/posts/#create-a-post),
@@ -134,5 +135,122 @@ export async function wpRequest(
     return JSON.parse(text);
   } catch {
     throw new WordPressError("noReply", "WordPress sent an unreadable reply. A security plugin may be blocking the request.");
+  }
+}
+
+// --- sending an article once ---
+
+type WpPost = { id: number; status: string; link: string; slug: string; date_gmt: string | null; title: string; content: string };
+
+// What the app remembers about a post it sent (content_items.seo.wordpress).
+export type SentPost = { site: string; post_id: number; status: string; url: string; content_hash: string; sent_at: string };
+export type SendResult = { post: SentPost; created: boolean; live_at: string | null };
+
+const UNSURE = "WordPress did not give a clear answer, so the article may or may not be there. Check the site before trying again.";
+const EDITED = "The article was edited in WordPress, so it was not sent again and those edits are kept. Make further changes there.";
+const DELETED = "The article was deleted in WordPress, so it was not sent again. Restore it there first if you want to update it.";
+
+function toPost(raw: unknown): WpPost {
+  const p = raw as { id?: unknown; status?: unknown; link?: unknown; slug?: unknown; date_gmt?: unknown; title?: { raw?: unknown }; content?: { raw?: unknown } } | null;
+  if (typeof p?.id !== "number" || typeof p.status !== "string" || typeof p.title?.raw !== "string" || typeof p.content?.raw !== "string") {
+    throw new WordPressError("noReply", "WordPress sent a reply that is not a post.");
+  }
+  return {
+    id: p.id,
+    status: p.status,
+    link: typeof p.link === "string" ? p.link : "",
+    slug: typeof p.slug === "string" ? p.slug : "",
+    date_gmt: typeof p.date_gmt === "string" ? p.date_gmt : null,
+    title: p.title.raw,
+    content: p.content.raw,
+  };
+}
+
+const hashOf = (p: { title: string; content: string }) => createHash("sha256").update(JSON.stringify([p.title, p.content])).digest("hex");
+const isNoReply = (err: unknown) => err instanceof WordPressError && err.kind === "noReply";
+
+function liveAt(p: WpPost): string | null {
+  if (p.status !== "publish") return null;
+  const at = new Date(`${p.date_gmt}Z`);
+  return (Number.isNaN(at.getTime()) ? new Date() : at).toISOString();
+}
+
+export async function sendArticle(
+  c: WordPressConfig,
+  contentId: string,
+  a: Article,
+  previous: SentPost | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendResult> {
+  const call = (method: "GET" | "POST", path: string, body?: object) => wpRequest(c, method, path, body, fetchImpl);
+  // The marker is how the bot recognises its own post when a reply was lost.
+  const marker = `<!-- ai-ceo:${contentId} -->`;
+  const slug = a.slug || `article-${contentId}`;
+  const fields = {
+    title: a.title,
+    content: `${a.html}\n${marker}`,
+    excerpt: a.meta_description,
+    meta: { rank_math_title: a.seo_title, rank_math_description: a.meta_description, rank_math_focus_keyword: a.focus_keyword },
+  };
+  const sameWords = (p: WpPost) => hashOf(p) === hashOf(fields);
+  const result = (p: WpPost, created: boolean): SendResult => ({
+    post: { site: c.site, post_id: p.id, status: p.status, url: p.link, content_hash: hashOf(p), sent_at: new Date().toISOString() },
+    created,
+    live_at: liveAt(p),
+  });
+
+  // Other roles lose the FAQ code (its text then shows in the article) and can't see everyone's drafts.
+  const me = (await call("GET", "/users/me?context=edit")) as { capabilities?: Record<string, unknown> } | null;
+  if (!me?.capabilities?.edit_others_posts || !me.capabilities.unfiltered_html) {
+    throw new WordPressError("permission", "This WordPress account needs the Editor role. Nothing was sent.");
+  }
+
+  const readPost = async (id: number) => toPost(await call("GET", `/posts/${id}?context=edit`));
+  const findOwn = async (): Promise<WpPost | null> => {
+    const found = await call("GET", `/posts?slug=${encodeURIComponent(slug)}&status=any&context=edit`);
+    if (!Array.isArray(found)) throw new WordPressError("noReply", "WordPress sent an unreadable list of posts.");
+    const posts = found.map(toPost);
+    const own = posts.find((p) => p.content.includes(marker));
+    if (!own && posts.length) throw new WordPressError("other", `Another WordPress post already uses the address name "${slug}". Nothing was sent.`);
+    return own ?? null;
+  };
+
+  const remembered = previous?.site === c.site ? previous : null;
+  let existing: WpPost | null;
+  if (remembered) {
+    try {
+      existing = await readPost(remembered.post_id);
+    } catch (err) {
+      if (err instanceof WordPressError && err.kind === "missing") throw new WordPressError("missing", DELETED);
+      throw err;
+    }
+    if (existing.status === "trash") throw new WordPressError("missing", DELETED);
+  } else {
+    existing = await findOwn();
+  }
+
+  if (!existing) {
+    try {
+      return result(toPost(await call("POST", "/posts", { ...fields, slug, status: c.publish ? "publish" : "draft" })), true);
+    } catch (err) {
+      if (!isNoReply(err)) throw err;
+      const saved = await findOwn().catch(() => null);
+      if (!saved) throw new WordPressError("noReply", UNSURE);
+      return result(saved, true);
+    }
+  }
+
+  // Without a saved hash (the app lost its record) only an exact match proves nobody edited it.
+  if (hashOf(existing) !== remembered?.content_hash && !sameWords(existing)) throw new WordPressError("other", EDITED);
+
+  // Status is only ever sent to take our own draft live; the slug stays, so links keep working.
+  const update = c.publish && existing.status === "draft" ? { ...fields, status: "publish" } : fields;
+  try {
+    return result(toPost(await call("POST", `/posts/${existing.id}`, update)), false);
+  } catch (err) {
+    if (!isNoReply(err)) throw err;
+    const now = await readPost(existing.id).catch(() => null);
+    if (!now || !sameWords(now)) throw new WordPressError("noReply", UNSURE);
+    return result(now, false);
   }
 }
