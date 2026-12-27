@@ -24,3 +24,7 @@
 ## Tests
 `npm test`: access tests for every route and page, unit tests for the fixes, and the older check scripts.
 `tests/db/lockdown.sh` checks the database rules on a throwaway Postgres with pgvector.
+`tests/e2e/` signs in to a production build on a local Supabase and attacks it.
+
+Not covered: a click-through in a real browser, live model calls, vector search (the model
+download was blocked where this was run) and a real Netlify deploy.

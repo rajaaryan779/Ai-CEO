@@ -3,9 +3,11 @@ import type { Config } from "@netlify/functions";
 import { bearerMatches } from "../../lib/jobs/secret";
 import { sweep } from "../../lib/jobs/sweep";
 
-export default async (request: Request) => {
+const sweepBackground = async (request: Request) => {
   if (request.method !== "POST" || !bearerMatches(request.headers.get("authorization"), process.env.JOBS_SECRET)) return;
   console.log("sweep:", JSON.stringify(await sweep()));
 };
+
+export default sweepBackground;
 
 export const config: Config = { background: true };

@@ -51,3 +51,4 @@ next-env.d.ts
 # Claude Code worktrees: separate checkouts with their own node_modules
 .claude/worktrees/
 !.env.example
+.netlify

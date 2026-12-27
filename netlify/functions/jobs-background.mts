@@ -4,10 +4,12 @@ import { bearerMatches } from "../../lib/jobs/secret";
 import { parseJob } from "../../lib/jobs/types";
 import { runJob } from "../../lib/jobs/run";
 
-export default async (request: Request) => {
+const jobsBackground = async (request: Request) => {
   if (request.method !== "POST" || !bearerMatches(request.headers.get("authorization"), process.env.JOBS_SECRET)) return;
   const job = parseJob(await request.json().catch(() => null));
   if (job) await runJob(job);
 };
+
+export default jobsBackground;
 
 export const config: Config = { background: true };
