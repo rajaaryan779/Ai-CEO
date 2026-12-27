@@ -5,6 +5,7 @@ import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { deleteLocalSecret, setLocalSecret } from "@/lib/agents/local-store";
+import { guarded } from "@/lib/auth/guard";
 
 const SecretUpsertSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -20,7 +21,7 @@ function maskApiKey(raw: string): string {
   return `${trimmed.slice(0, 7)}...${trimmed.slice(-4)}`;
 }
 
-export async function POST(request: Request, context: { params: Promise<{ botId: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ botId: string }> }) {
   const { botId } = await context.params;
   const def = MARKETING_BOTS.find((b) => b.id === botId);
   if (!def) return NextResponse.json({ error: "unknown marketing bot" }, { status: 404 });
@@ -105,7 +106,7 @@ export async function POST(request: Request, context: { params: Promise<{ botId:
   });
 }
 
-export async function DELETE(_request: Request, context: { params: Promise<{ botId: string }> }) {
+async function handleDelete(_request: Request, context: { params: Promise<{ botId: string }> }) {
   const { botId } = await context.params;
   const def = MARKETING_BOTS.find((b) => b.id === botId);
   if (!def) return NextResponse.json({ error: "unknown marketing bot" }, { status: 404 });
@@ -123,3 +124,6 @@ export async function DELETE(_request: Request, context: { params: Promise<{ bot
 
   return NextResponse.json({ deleted: true });
 }
+
+export const POST = guarded(handlePost);
+export const DELETE = guarded(handleDelete);

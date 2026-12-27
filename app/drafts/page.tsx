@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ type Result = { ok?: boolean; reason?: string; summary?: string; data?: { plan?:
 
 // Everything the agents have produced: saved drafts in full, then what the other finished tasks reported.
 export default async function DraftsPage() {
+  await requirePageSession();
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")

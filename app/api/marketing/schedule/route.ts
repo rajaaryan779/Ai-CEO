@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { ManualPostCreateSchema, SchedulePatchSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { checkSlot } from "@/lib/marketing/schedule";
+import { guarded } from "@/lib/auth/guard";
 
 const PostFormatSchema = z.enum([
   "text",
@@ -39,7 +40,7 @@ function normalizeMediaPayload(raw: Record<string, unknown>) {
   return { ...raw, ...(media_urls !== undefined ? { media_urls } : {}), video_url };
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const raw = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const parsed = CreateWithMediaSchema.safeParse(normalizeMediaPayload(raw));
   if (!parsed.success) {
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ item: data });
 }
 
-export async function PATCH(request: Request) {
+async function handlePatch(request: Request) {
   const raw = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const parsed = PatchWithMediaSchema.safeParse(normalizeMediaPayload(raw));
   if (!parsed.success) {
@@ -114,3 +115,6 @@ export async function PATCH(request: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ item: data });
 }
+
+export const POST = guarded(handlePost);
+export const PATCH = guarded(handlePatch);

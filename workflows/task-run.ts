@@ -1,17 +1,11 @@
-import { sleep } from "workflow";
-import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
 import { runDeptTask, resolveApproval } from "@/lib/agents/department";
 import { planForObjective } from "@/lib/agents/ceo";
 import { sortTasksByPriority } from "@/lib/agents/priority";
-import { approvalDeadline, expireApproval } from "@/lib/policy/approvals";
 
-// STEVE_PLAN.md 3 names Vercel Workflow for task execution: "long-running,
-// crash-safe, can pause for approval". Wrapping each run in a step gives it
-// that for free (persisted result, automatic retry) without touching the
-// agent logic itself.
+// Task execution. Runs inside lib/jobs/run.ts: after the response locally, in a
+// background function on Netlify. A held action is expired by lib/jobs/sweep.ts.
 async function runTaskStep(taskId: string) {
-  "use step";
   try {
     return (await runDeptTask(taskId)).status;
   } catch {
@@ -20,26 +14,7 @@ async function runTaskStep(taskId: string) {
   }
 }
 
-async function approvalDeadlineStep(taskId: string) {
-  "use step";
-  return approvalDeadline(taskId);
-}
-
-async function expireApprovalStep(taskId: string) {
-  "use step";
-  await expireApproval(taskId);
-}
-
-// A held action waits for the founder at most the business's approval time limit.
-// The sleep is durable: it survives restarts and costs nothing while waiting.
-export async function approvalTimerWorkflow(taskId: string) {
-  "use workflow";
-  await sleep(await approvalDeadlineStep(taskId));
-  await expireApprovalStep(taskId);
-}
-
 async function approveTaskStep(taskId: string) {
-  "use step";
   try {
     await resolveApproval(taskId, true);
   } catch {
@@ -54,7 +29,6 @@ async function approveTaskStep(taskId: string) {
 // ponytail: no loop-guard on repeated replanning — the existing daily cost
 // cap (lib/policy/budget.ts) already stops a runaway replan chain.
 async function checkAndReplan(taskId: string) {
-  "use step";
   const supabase = getSupabase();
 
   const { data: task } = await supabase
@@ -90,7 +64,6 @@ async function checkAndReplan(taskId: string) {
 }
 
 async function prioritizeTaskIdsStep(taskIds: string[]) {
-  "use step";
   if (taskIds.length <= 1) return taskIds;
   const supabase = getSupabase();
   const { data, error } = await supabase
@@ -101,25 +74,21 @@ async function prioritizeTaskIdsStep(taskIds: string[]) {
   return sortTasksByPriority(data).map((t) => t.id);
 }
 
-// Replaces the sequential after() loop that used to run objective's tasks —
-// same order, same "one real claude -p call at a time", now durable + priority-ordered.
+// One model call at a time, highest priority first.
 export async function runObjectiveWorkflow(objectiveId: string, taskIds: string[]) {
-  "use workflow";
   const orderedIds = await prioritizeTaskIdsStep(taskIds);
   for (const taskId of orderedIds) {
-    if ((await runTaskStep(taskId)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
+    await runTaskStep(taskId);
     await checkAndReplan(taskId);
   }
 }
 
 export async function runSingleTaskWorkflow(taskId: string) {
-  "use workflow";
-  if ((await runTaskStep(taskId)) === "needs_approval") await start(approvalTimerWorkflow, [taskId]);
+  await runTaskStep(taskId);
   await checkAndReplan(taskId);
 }
 
 export async function approveTaskWorkflow(taskId: string) {
-  "use workflow";
   await approveTaskStep(taskId);
   await checkAndReplan(taskId);
 }

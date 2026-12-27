@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
-import { runSingleTaskWorkflow } from "@/workflows/task-run";
+import { enqueue } from "@/lib/jobs/queue";
+import { guarded } from "@/lib/auth/guard";
 
-export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  await start(runSingleTaskWorkflow, [id]);
+  await enqueue({ kind: "task", taskId: id });
   return NextResponse.json({ started: true });
 }
+
+export const POST = guarded(handlePost);

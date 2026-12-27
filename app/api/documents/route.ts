@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { DOCUMENT_KINDS } from "@/lib/knowledge/kinds";
 import { deleteDocument, ingestDocument, reindexDocument } from "@/lib/knowledge/ingest";
+import { guarded } from "@/lib/auth/guard";
 
 const DocumentSchema = z.object({
   title: z.string({ error: "a title is required" }).trim().min(1, { error: "a title is required" }).max(200),
@@ -31,8 +32,7 @@ async function log(businessId: string, type: string, title: string) {
   await getSupabase().from("events").insert({ business_id: businessId, agent: "founder", type, payload: { title } });
 }
 
-// ponytail: no login check, same as every other dashboard route today.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = DocumentSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail(parsed.error);
   const businessId = await firstBusinessId();
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
   }
 }
 
-export async function PUT(request: Request) {
+async function handlePut(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = DocumentSchema.safeParse(body);
   if (!parsed.success) return fail(parsed.error);
@@ -70,7 +70,7 @@ export async function PUT(request: Request) {
   return NextResponse.json({ id: body.id, index_status: indexed.index_status });
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   const businessId = await firstBusinessId();
   if (!id || !businessId) return NextResponse.json({ error: "document id required" }, { status: 400 });
@@ -80,3 +80,7 @@ export async function DELETE(request: Request) {
   await log(businessId, "document_removed", title);
   return NextResponse.json({ removed: id });
 }
+
+export const POST = guarded(handlePost);
+export const PUT = guarded(handlePut);
+export const DELETE = guarded(handleDelete);

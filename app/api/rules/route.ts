@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { isValidScope } from "@/lib/policy/scopes";
+import { guarded } from "@/lib/auth/guard";
 
 const RuleSchema = z.object({
   rule: z.string({ error: "describe the rule" }).trim().min(3, { error: "describe the rule" }).max(200),
@@ -23,7 +24,7 @@ async function firstBusinessId() {
 
 // ponytail: no login check, same as every other dashboard route today; once
 // Supabase Auth lands, only owners should change rules (STEVE_PLAN.md 2.9).
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = RuleSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ id: data.id });
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   const businessId = await firstBusinessId();
   if (!id || !businessId) return NextResponse.json({ error: "rule id required" }, { status: 400 });
@@ -81,3 +82,6 @@ export async function DELETE(request: Request) {
   });
   return NextResponse.json({ removed: id });
 }
+
+export const POST = guarded(handlePost);
+export const DELETE = guarded(handleDelete);

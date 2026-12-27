@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { ALL_AGENTS } from "@/lib/policy/budget";
 import { BUDGET_AGENTS } from "@/lib/policy/scopes";
+import { guarded } from "@/lib/auth/guard";
 
 const AGENT_IDS = new Set(BUDGET_AGENTS.map((a) => a.id));
 
@@ -22,7 +23,7 @@ const GovernanceSchema = z.object({
 
 // ponytail: no login check, same as every other dashboard route today; once
 // Supabase Auth lands, only owners should change budgets (STEVE_PLAN.md 2.9).
-export async function PUT(request: Request) {
+async function handlePut(request: Request) {
   const parsed = GovernanceSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
@@ -64,3 +65,5 @@ export async function PUT(request: Request) {
   });
   return NextResponse.json({ saved: true });
 }
+
+export const PUT = guarded(handlePut);

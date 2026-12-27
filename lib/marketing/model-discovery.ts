@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { guardedFetch } from "../net/outbound.ts";
 
 export type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "nvidia" | "deepseek" | "custom";
 
@@ -249,7 +250,7 @@ export async function discoverModels(input: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { headers, signal: controller.signal });
+      const res = await guardedFetch(url, { headers, signal: controller.signal });
       if (!res.ok) {
         lastError = `HTTP ${res.status} from ${new URL(url).pathname}`;
         if (res.status === 404 && urls.length > 1) continue;

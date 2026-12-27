@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { finishSignIn } from "@/lib/mcp/oauth";
+import { guarded } from "@/lib/auth/guard";
 
 // The MCP server's login page sends the founder back here with ?code&state.
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const url = new URL(request.url);
   const back = (params: Record<string, string>) =>
     NextResponse.redirect(new URL(`/connections?${new URLSearchParams(params)}`, request.url));
@@ -19,3 +20,5 @@ export async function GET(request: Request) {
     return back({ oauth_error: (err as Error).message.slice(0, 200) });
   }
 }
+
+export const GET = guarded(handleGet);

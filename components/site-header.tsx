@@ -58,6 +58,16 @@ function Status({ paused }: { paused: boolean }) {
   );
 }
 
+function SignOut() {
+  return (
+    <form method="post" action="/api/auth/logout">
+      <button type="submit" className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+        Sign out
+      </button>
+    </form>
+  );
+}
+
 // Desktop: a fixed left sidebar (the layout pads the page by its width).
 // Phone and tablet: a sticky top bar whose nav scrolls sideways.
 export function SiteHeader({ paused, current }: { paused: boolean; current: string }) {
@@ -98,6 +108,7 @@ export function SiteHeader({ paused, current }: { paused: boolean; current: stri
             <ThemeToggle />
           </div>
           <PauseToggle paused={paused} />
+          <SignOut />
         </div>
       </aside>
 
@@ -110,6 +121,7 @@ export function SiteHeader({ paused, current }: { paused: boolean; current: stri
             </span>
             <ThemeToggle />
             <PauseToggle paused={paused} />
+            <SignOut />
           </div>
         </div>
         <nav

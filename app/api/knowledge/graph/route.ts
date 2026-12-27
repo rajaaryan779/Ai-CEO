@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
 // Top 150 entities by mentions (one scope, or every scope when scope_key is
 // omitted) and the relations among them.
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const scopeKey = new URL(request.url).searchParams.get("scope_key")?.trim() || null;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -33,3 +34,5 @@ export async function GET(request: Request) {
     relations: (rels ?? []).filter((r) => ids.has(r.target_entity_id as string)),
   });
 }
+
+export const GET = guarded(handleGet);

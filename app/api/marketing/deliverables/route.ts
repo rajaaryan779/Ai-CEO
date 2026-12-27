@@ -3,13 +3,14 @@ import { z } from "zod";
 import { listDeliverables, readDeliverableFile } from "@/lib/intelligence/deliverables";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
 const CreateSchema = z.object({
   topic: z.string().trim().min(2).max(200),
   competitor_urls: z.array(z.string().url()).max(5).default([]),
 });
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const file = searchParams.get("file");
 
@@ -29,7 +30,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ files: listDeliverables() });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = CreateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid payload" }, { status: 400 });
@@ -43,3 +44,6 @@ export async function POST(request: Request) {
   );
   return NextResponse.json(result);
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);

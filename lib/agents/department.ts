@@ -256,7 +256,9 @@ export async function runDeptTask(taskId: string) {
     return { status: "queued" as const, note: blocked };
   }
 
-  await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
+  // Claim it: of two clicks or a retried job, only one gets to run (and pay for) the task.
+  const { data: claimed } = await supabase.from("tasks").update({ status: "running" }).eq("id", taskId).eq("status", "queued").select("id");
+  if (!claimed?.length) throw new Error("task is already being run");
 
   try {
     const lessonsText = await lessonsTextFor(task.agent);
@@ -504,6 +506,10 @@ export async function resolveApproval(taskId: string, approved: boolean) {
   if (task.status !== "needs_approval") throw new Error(`task is ${task.status}, not needs_approval`);
 
   const businessId = (task.objectives as { business_id: string }).business_id;
+
+  // Claim it: one approval runs one action, however many times the button is pressed.
+  const { data: claimed } = await supabase.from("tasks").update({ status: "running" }).eq("id", taskId).eq("status", "needs_approval").select("id");
+  if (!claimed?.length) throw new Error("this approval was already answered");
 
   const { data: chosenEvent } = await supabase
     .from("events")

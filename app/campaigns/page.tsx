@@ -12,6 +12,7 @@ import { RunExecutivesButton } from "@/components/run-executives-button";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
 import { departmentFor } from "@/lib/agents/recommendations";
 import { servesDepartment } from "@/lib/mcp/names";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +97,7 @@ function Brief({ c }: { c: Campaign }) {
 }
 
 export default async function CampaignsPage() {
+  await requirePageSession();
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")

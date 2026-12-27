@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { planForObjective } from "@/lib/agents/ceo";
-import { runObjectiveWorkflow } from "@/workflows/task-run";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { DispatchGoalSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = DispatchGoalSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid goal" }, { status: 400 });
 
@@ -37,7 +37,9 @@ export async function POST(request: Request) {
 
   const tasks = await planForObjective(objective.id);
   if (parsed.data.run_now && tasks.length > 0) {
-    await start(runObjectiveWorkflow, [objective.id, tasks.map((t) => t.id)]);
+    await enqueue({ kind: "objective", objectiveId: objective.id, taskIds: tasks.map((t) => t.id) });
   }
   return NextResponse.json({ objective, tasks });
 }
+
+export const POST = guarded(handlePost);

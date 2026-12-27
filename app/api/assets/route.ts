@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { listDeliverables } from "@/lib/intelligence/deliverables";
+import { guarded } from "@/lib/auth/guard";
 
 export type AssetDocument = {
   id: string;
@@ -62,7 +63,7 @@ function inferBotKeyFromText(text: string): string {
   return "marketing";
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const deptFilter = (searchParams.get("department") ?? "all").toLowerCase();
   const agentFilter = (searchParams.get("agent_key") ?? "all").toLowerCase();
@@ -165,3 +166,5 @@ export async function GET(request: Request) {
     notifications: notifications.filter(matchFilters),
   });
 }
+
+export const GET = guarded(handleGet);

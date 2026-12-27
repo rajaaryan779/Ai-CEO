@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { EXECUTIVE_ORDER, executivesBlockedReason } from "@/lib/agents/executives";
-import { runExecutivesWorkflow } from "@/workflows/executives";
 import { expireOverdueApprovals } from "@/lib/policy/approvals";
+import { guarded } from "@/lib/auth/guard";
 
 // Runs all executives in order, or just one with { only: "cfo" | "coo" | "chief_of_staff" }.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const body = await request.json().catch(() => null);
   const ids = EXECUTIVE_ORDER.filter((id) => !body?.only || id === body.only);
   if (!ids.length) return NextResponse.json({ error: `unknown executive '${body?.only}'` }, { status: 400 });
@@ -23,6 +23,8 @@ export async function POST(request: Request) {
   if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
   await expireOverdueApprovals(business.id);
 
-  await start(runExecutivesWorkflow, [ids]);
+  await enqueue({ kind: "executives", ids });
   return NextResponse.json({ started: ids });
 }
+
+export const POST = guarded(handlePost);

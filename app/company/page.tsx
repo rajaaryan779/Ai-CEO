@@ -3,10 +3,12 @@ import { KPIS } from "@/lib/kpis/metrics";
 import { STAGES, parseProfile, profileCompleteness, runwayMonths } from "@/lib/company/profile";
 import { SiteHeader } from "@/components/site-header";
 import { CompanyForm } from "@/components/company-form";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
 export default async function CompanyPage() {
+  await requirePageSession();
   const { data: business } = await getSupabase()
     .from("businesses")
     .select("*")

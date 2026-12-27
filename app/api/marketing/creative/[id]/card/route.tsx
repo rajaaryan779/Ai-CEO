@@ -4,11 +4,12 @@ import { getSupabase } from "@/lib/supabase/server";
 import { splitSlides } from "@/lib/marketing/creative";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { clip } from "@/lib/marketing/seo";
+import { guarded } from "@/lib/auth/guard";
 
 // One 4:5 image (1080x1350) for a saved draft: slide n of a carousel, or a title
 // card for any other post. Drawn from the draft's own text, so it always matches it.
 // ponytail: one neutral template; add brand colours and a logo once Rivah supplies them.
-export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGet(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!z.string().uuid().safeParse(id).success) return new Response("not found", { status: 404 });
   const business = await getPrimaryBusiness();
@@ -40,3 +41,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     { width: 1080, height: 1350, headers: { "Cache-Control": "private, max-age=60" } },
   );
 }
+
+export const GET = guarded(handleGet);

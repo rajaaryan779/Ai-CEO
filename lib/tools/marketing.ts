@@ -24,6 +24,7 @@ import {
   wordCount,
 } from "@/lib/marketing/seo";
 import { splitSlides } from "@/lib/marketing/creative";
+import { safeFetch } from "@/lib/intelligence/url-safety";
 import { postToLinkedIn } from "@/lib/connectors/linkedin";
 import { emailLive, sendNewsletterEmails } from "@/lib/connectors/email";
 import { newsletterRecipients, signUnsubscribe } from "@/lib/connectors/unsubscribe";
@@ -155,9 +156,11 @@ export async function plan_seo_refresh(params: Record<string, unknown>, ctx?: To
   // Only the company's own public pages: never this server's network or someone else's site.
   if (!isPublicHttpsUrl(url) || !sameSite(url, website)) throw new Error(`url must be an https page on ${website}`);
 
-  const res = await fetch(url, { headers: { "User-Agent": "Ai-CEO SEO review" }, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`could not read ${url} (${res.status})`);
-  const outline = pageOutline((await res.text()).slice(0, 1_500_000), website);
+  // safeFetch re-checks every redirect, so the page can't bounce the server somewhere private.
+  const res = await safeFetch(url, { headers: { "User-Agent": "Ai-CEO SEO review" }, timeoutMs: 15000 });
+  if (res.status < 200 || res.status >= 300) throw new Error(`could not read ${url} (${res.status})`);
+  if (!sameSite(res.url, website)) throw new Error(`url must be an https page on ${website}`);
+  const outline = pageOutline(res.body.slice(0, 1_500_000), website);
 
   const system =
     `You are the SEO lead for ${business.name}. Most of its leads come from search. Given an existing page, write a ` +

@@ -10,6 +10,7 @@ import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { DocumentForm, DeleteDocumentButton, DistillLessonsButton } from "@/components/knowledge-forms";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function KnowledgePage({
 }: {
   searchParams: Promise<{ edit?: string }>;
 }) {
+  await requirePageSession();
   const { edit } = await searchParams;
   const supabase = getSupabase();
   const { data: business } = await supabase

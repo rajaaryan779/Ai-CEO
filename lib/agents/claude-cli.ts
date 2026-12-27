@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ZodType } from "zod";
+import { isServerless } from "../jobs/secret.ts";
+import { estimateCostUsd } from "./pricing.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,6 +30,24 @@ export function claudeBinary(): string {
     if (target && existsSync(path.join(dir, target))) return (cachedBinary = path.join(dir, target));
   }
   return (cachedBinary = "claude");
+}
+
+async function runAnthropicApi(prompt: string, apiKey: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
+  const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model, max_tokens: 8000, messages: [{ role: "user", content: prompt }] }),
+    signal: AbortSignal.timeout(120_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    content?: Array<{ text?: string }>;
+    usage?: Record<string, unknown>;
+    error?: { message?: string };
+  };
+  if (!res.ok) throw new Error(json.error?.message ?? `Anthropic HTTP ${res.status}`);
+  const usage = { ...tokenUsageFrom({ usage: json.usage }), model };
+  return { result: (json.content ?? []).map((c) => c.text ?? "").join(""), costUsd: estimateCostUsd(model, usage), usage };
 }
 
 // ponytail: shells out to the Claude Code CLI's headless `-p` mode instead of
@@ -67,6 +87,11 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
 }
 
 async function runClaude(prompt: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
+  // A hosted server has no logged-in Claude Code: use the API key set on the server.
+  if (process.env.ANTHROPIC_API_KEY) return runAnthropicApi(prompt, process.env.ANTHROPIC_API_KEY);
+  if (isServerless()) {
+    throw new Error("Live AI is off on the hosted app: set ANTHROPIC_API_KEY on the server, or save an API key on the agent");
+  }
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], { maxBuffer: 10 * 1024 * 1024 }));

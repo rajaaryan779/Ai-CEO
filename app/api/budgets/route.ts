@@ -3,8 +3,9 @@ import { getSupabase } from "@/lib/supabase/server";
 import { BudgetPolicyUpsertSchema } from "@/lib/marketing/schemas";
 import { budgetPoliciesFor, spendCentsInWindow } from "@/lib/policy/budget";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
-export async function GET() {
+async function handleGet() {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
@@ -25,7 +26,7 @@ export async function GET() {
   return NextResponse.json({ policies: enriched, incidents: incidents ?? [] });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = BudgetPolicyUpsertSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid policy" }, { status: 400 });
 
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ policy: data });
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
@@ -67,3 +68,7 @@ export async function DELETE(request: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ ok: true });
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);
+export const DELETE = guarded(handleDelete);

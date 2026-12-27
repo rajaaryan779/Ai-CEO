@@ -114,9 +114,9 @@ supabase/migrations/   Schema migrations + seed.sql
   (~30–80s, real token cost against your Claude account). A 4-task objective
   takes a few minutes end to end. There's a $5/day cost cap
   (`lib/policy/budget.ts`) that stops new planning/task runs once hit.
-- **Single business, no auth**: one seeded business, no login, no
-  multi-tenancy — intentional for a demo-scale build (see the `ponytail:`
-  comment in the schema migration for the upgrade path).
+- **Single business**: one seeded business and no roles; everyone on the
+  sign-in list has full rights. See [`docs/security.md`](docs/security.md) and
+  [`docs/hosting-netlify.md`](docs/hosting-netlify.md).
 - **Lessons are heuristic, not LLM-distilled**: to avoid doubling the LLM
   calls per task, a lesson's text is templated from the prediction-vs-actual
   score rather than written by a second agent call (see

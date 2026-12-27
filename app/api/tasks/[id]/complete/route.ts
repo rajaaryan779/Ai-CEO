@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { completeHumanTask } from "@/lib/agents/human";
+import { guarded } from "@/lib/auth/guard";
 
 // A team member reports back on their task: { outcome: "done" | "blocked", note? }.
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await request.json().catch(() => null);
   const outcome = body?.outcome;
@@ -13,3 +14,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const result = await completeHumanTask(id, outcome, note);
   return NextResponse.json(result.body, { status: result.status });
 }
+
+export const POST = guarded(handlePost);

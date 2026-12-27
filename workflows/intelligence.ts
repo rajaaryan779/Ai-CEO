@@ -1,7 +1,6 @@
 import { getSupabase } from "@/lib/supabase/server";
 
 async function snapshotCountStep(businessId: string): Promise<number> {
-  "use step";
   const { count } = await getSupabase()
     .from("competitor_snapshots")
     .select("id", { count: "exact", head: true })
@@ -10,7 +9,6 @@ async function snapshotCountStep(businessId: string): Promise<number> {
 }
 
 async function logIntelligenceTickStep(businessId: string, snapshots: number) {
-  "use step";
   await getSupabase().from("events").insert({
     business_id: businessId,
     agent: "marketing",
@@ -20,10 +18,9 @@ async function logIntelligenceTickStep(businessId: string, snapshots: number) {
 }
 
 /**
- * Durable workflow entry point for scheduled product/competitor intelligence refreshes.
+ * Entry point for scheduled product/competitor intelligence refreshes.
  */
 export async function refreshIntelligenceWorkflow(businessId: string) {
-  "use workflow";
   const snapshots = await snapshotCountStep(businessId);
   await logIntelligenceTickStep(businessId, snapshots);
   return { businessId, snapshots };

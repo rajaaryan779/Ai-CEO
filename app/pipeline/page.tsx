@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { AddContactForm, MoveDealForm } from "@/components/pipeline-forms";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,7 @@ function DealCard({ deal, since }: { deal: Deal; since: string }) {
 }
 
 export default async function PipelinePage() {
+  await requirePageSession();
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")

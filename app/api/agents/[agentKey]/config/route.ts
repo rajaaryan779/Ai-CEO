@@ -6,8 +6,9 @@ import { resolveAgentChat } from "@/lib/agents/chat";
 import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
 import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
+import { guarded } from "@/lib/auth/guard";
 
-export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handleGet(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -68,7 +69,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
   });
 }
 
-export async function PATCH(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handlePatch(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const parsed = BotConfigPatchSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
@@ -130,3 +131,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ agent
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ config: data });
 }
+
+export const GET = guarded(handleGet);
+export const PATCH = guarded(handlePatch);

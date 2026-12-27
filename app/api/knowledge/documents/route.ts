@@ -6,6 +6,7 @@ import { DOCUMENT_KINDS } from "@/lib/knowledge/kinds";
 import { scopeFromParams } from "@/lib/knowledge/core";
 import { extractText, MAX_FILE_BYTES } from "@/lib/knowledge/extract";
 import { deleteDocument, ingestDocument } from "@/lib/knowledge/ingest";
+import { guarded } from "@/lib/auth/guard";
 
 const FieldsSchema = z.object({
   scope: z.enum(["company", "department", "agent"]).default("company"),
@@ -24,7 +25,7 @@ type DocResult = { id: string | null; title: string; index_status: string; chunk
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 const optional = (v: FormDataEntryValue | null) => (typeof v === "string" && v.trim() ? v : undefined);
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const business = await getPrimaryBusiness();
   if (!business) return bad("no business seeded");
   const isForm = (request.headers.get("content-type") ?? "").includes("multipart/form-data");
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ documents });
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const scope = scopeFromParams(searchParams.get("scope"), searchParams.get("department"), searchParams.get("agent_key"));
   if ("error" in scope) return bad(scope.error);
@@ -130,7 +131,7 @@ export async function GET(request: Request) {
   });
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return bad("id required");
   const business = await getPrimaryBusiness();
@@ -143,3 +144,7 @@ export async function DELETE(request: Request) {
     return bad((err as Error).message, 500);
   }
 }
+
+export const POST = guarded(handlePost);
+export const GET = guarded(handleGet);
+export const DELETE = guarded(handleDelete);

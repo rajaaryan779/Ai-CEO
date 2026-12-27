@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { isServerless } from "../jobs/secret.ts";
 
 export type DeliverableFile = {
   filename: string;
@@ -11,7 +13,8 @@ export type DeliverableFile = {
   modified_at?: string;
 };
 
-const DELIVERABLES_DIR = path.join(process.cwd(), ".local-data", "deliverables");
+// Hosted, only the temporary folder can be written, so report files don't last there.
+const DELIVERABLES_DIR = isServerless() ? path.join(os.tmpdir(), "ai-ceo-deliverables") : path.join(process.cwd(), ".local-data", "deliverables");
 
 function safeSlug(raw: string): string {
   return raw

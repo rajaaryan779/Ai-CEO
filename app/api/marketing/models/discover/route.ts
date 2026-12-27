@@ -3,6 +3,7 @@ import { z } from "zod";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { checkStoredKeyTarget, loadStoredSecret } from "@/lib/agents/stored-secret";
+import { guarded } from "@/lib/auth/guard";
 
 const DiscoverSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -13,7 +14,7 @@ const DiscoverSchema = z.object({
   force_refresh: z.boolean().optional(),
 });
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = DiscoverSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid discovery request" }, { status: 400 });
@@ -47,3 +48,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json(result);
 }
+
+export const POST = guarded(handlePost);

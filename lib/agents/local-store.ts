@@ -1,3 +1,4 @@
+import { isServerless } from "../jobs/secret.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -61,6 +62,8 @@ function readStore(): StoreData {
 }
 
 function writeStore(data: StoreData) {
+  // A hosted server has a read-only disk, and API keys must not land in temporary files.
+  if (isServerless()) throw new Error("could not save to the database, and the hosted app has nowhere else to keep it");
   fs.mkdirSync(STORE_DIR, { recursive: true });
   fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2), "utf8");
 }

@@ -1,0 +1,13 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+  # Read from disk at run time.
+  included_files = ["lib/marketing/skills/**/*.md", "!node_modules/onnxruntime-node/**", "!node_modules/onnxruntime-web/**"]
+  # Too large for a function; vector search is off when hosted (lib/knowledge/embed.ts).
+  external_node_modules = ["@huggingface/transformers", "onnxruntime-node"]

@@ -15,6 +15,7 @@ import { departmentFor } from "@/lib/agents/recommendations";
 import { supervisorOf, teamFor } from "@/lib/team";
 import { usageByAgent, type UsageEvent } from "@/lib/agents/usage";
 import { USAGE_PERIODS, UsageTable, type UsagePeriod } from "@/components/usage-table";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,7 @@ type AgentEvent = { agent: string | null; type: string; payload: Record<string, 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export default async function AgentsPage(props: PageProps<"/agents">) {
+  await requirePageSession();
   const requested = (await props.searchParams).usage;
   const period: UsagePeriod = USAGE_PERIODS.some((p) => p.key === requested) ? (requested as UsagePeriod) : "today";
   const supabase = getSupabase();

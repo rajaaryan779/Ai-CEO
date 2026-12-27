@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
+import { isMcpEnvName } from "@/lib/mcp/env-names";
 import { Departments, firstBusinessId } from "@/lib/mcp/servers";
+import { guarded } from "@/lib/auth/guard";
 
-const envName = z.string().trim().regex(/^[A-Z][A-Z0-9_]*$/, { error: "env var names look like MCP_WORDPRESS_TOKEN" });
+// Only MCP_ names: otherwise a saved server could be told to send the database key, or any other
+// server secret, to an address of the user's choosing.
+const envName = z.string().trim().refine(isMcpEnvName, { error: "env var names must start with MCP_, like MCP_WORDPRESS_TOKEN" });
 const blankToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 
 // The url must be https, or plain http on this machine for development.
@@ -41,8 +45,7 @@ const ServerSchema = z
   });
 
 // POST adds an MCP server. Secrets stay in .env.local: only env var NAMES are saved.
-// ponytail: no login check, same as every other dashboard route (STEVE_PLAN.md 2.9).
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = ServerSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
@@ -75,3 +78,5 @@ export async function POST(request: Request) {
   }
   return NextResponse.json({ id: data.id });
 }
+
+export const POST = guarded(handlePost);
