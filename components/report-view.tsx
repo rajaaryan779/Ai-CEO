@@ -62,11 +62,12 @@ export function ReportView({ text }: { text: string }) {
     }
     const item = /^\s*(?:([-*•])|(\d+)\.) (.*)$/;
     if (item.test(line)) {
-      const ordered = Boolean(item.exec(line)?.[2]);
+      const first = item.exec(line)?.[2];
+      const ordered = Boolean(first);
       const items: string[] = [];
       for (; i < lines.length && item.test(lines[i]) && Boolean(item.exec(lines[i])?.[2]) === ordered; i++) items.push(item.exec(lines[i])![3]);
       const List = ordered ? "ol" : "ul";
-      out.push(<List key={i} className={`flex flex-col gap-1 pl-5 ${ordered ? "list-decimal" : "list-disc"}`}>{items.map((t, n) => <li key={n}>{inline(t)}</li>)}</List>);
+      out.push(<List key={i} start={first ? Number(first) : undefined} className={`flex flex-col gap-1 pl-5 ${ordered ? "list-decimal" : "list-disc"}`}>{items.map((t, n) => <li key={n}>{inline(t)}</li>)}</List>);
       continue;
     }
     if (/^-{3,}$/.test(line.trim())) { i++; out.push(<hr key={i} className="border-border" />); continue; }

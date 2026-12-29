@@ -10,8 +10,9 @@ import { TOOL_FORMS, formParams, type ToolField } from "@/lib/marketing/tool-for
 
 type Run = { id: string; description: string; status: string; created_at: string; summary: string | null; error: string | null };
 type Score = { label: string; unit: string; tool: string; value: number | null; before: number | null; subject: string | null; at: string | null };
+type Draft = { id: string; kind: string; channel: string | null; title: string; status: string; scheduled_for: string | null };
 type Company = { name: string; type: string | null; goal: string | null; profile: Record<string, unknown> };
-type Overview = { runs: Run[]; scores: Score[]; setup: { website: string | null; paused: boolean; search_console: boolean; google_key: boolean; company: Company } };
+type Overview = { runs: Run[]; scores: Score[]; drafts: Draft[]; setup: { website: string | null; paused: boolean; search_console: boolean; google_key: boolean; article_site: string; linkedin: boolean; email: boolean; meta_ads: string; company: Company } };
 type RunDetail = Run & { report: string | null; data: Record<string, unknown> };
 
 const STATUS: Record<string, { label: string; className: string }> = {
@@ -99,7 +100,13 @@ export function BotWorkTab({ botId, tools, modelProblem, onOpenSettings }: { bot
     form?.needs === "model" && modelProblem ? modelProblem
       : form?.needs === "search_console" && setup && !setup.search_console ? "Search Console is not connected. Set GSC_SERVICE_ACCOUNT_JSON in .env.local and add that service account to the property."
         : form?.needs === "google_key" && setup && !setup.google_key ? "Works without a key, but Google often refuses. A free GOOGLE_API_KEY in .env.local makes it reliable."
-          : null;
+          : form?.needs === "article_site" && setup && setup.article_site !== "ok"
+            ? setup.article_site !== "none" ? setup.article_site : tool === "check_sent_articles" ? "No website is connected yet, so there is nothing to check." : "No website is connected yet, so this is a practice run: nothing is sent."
+            : form?.needs === "linkedin" && setup && !setup.linkedin ? "LinkedIn is not connected yet, so this is a practice run: nothing is posted."
+              : form?.needs === "email" && setup && !setup.email ? "Email sending is not connected yet, so this is a practice run: nothing is sent."
+                : form?.needs === "community" ? "No community can be connected yet, so this is a practice run: nothing is posted."
+                  : form?.needs === "meta_ads" && setup && setup.meta_ads !== "ok" ? (setup.meta_ads === "sample" ? "No ad account is connected, so the report uses sample data." : setup.meta_ads)
+                    : null;
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
@@ -156,7 +163,7 @@ export function BotWorkTab({ botId, tools, modelProblem, onOpenSettings }: { bot
               <p className="mt-1 text-sm text-muted-foreground">{form.what}</p>
               {form.fields.length > 0 && (
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  {form.fields.map((f) => <Field key={`${tool}-${f.name}`} field={f} value={values[f.name]} onChange={(v) => setValues((p) => ({ ...p, [f.name]: v }))} />)}
+                  {form.fields.map((f) => <Field key={`${tool}-${f.name}`} field={f} drafts={overview?.drafts ?? []} value={values[f.name]} onChange={(v) => setValues((p) => ({ ...p, [f.name]: v }))} />)}
                 </div>
               )}
               {missing && <p className="mt-4 text-sm text-attention">{missing}</p>}
@@ -199,12 +206,14 @@ export function BotWorkTab({ botId, tools, modelProblem, onOpenSettings }: { bot
   );
 }
 
-function Field({ field: f, value, onChange }: { field: ToolField; value: string | boolean | undefined; onChange: (v: string | boolean) => void }) {
+function Field({ field: f, drafts, value, onChange }: { field: ToolField; drafts: Draft[]; value: string | boolean | undefined; onChange: (v: string | boolean) => void }) {
   const id = `tool-${f.name}`;
   if (f.type === "checkbox") {
     return <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-primary" />{f.label}</label>;
   }
   const text = typeof value === "string" ? value : "";
+  const match = f.drafts;
+  const choices = match ? drafts.filter((d) => match.kinds.includes(d.kind) && match.statuses.includes(d.status) && !(match.unscheduled && d.scheduled_for)) : [];
   const long = f.type === "list" || f.type === "sites" || f.type === "kpis";
   const common = { id, value: text, required: f.required, placeholder: f.placeholder, "aria-describedby": f.hint ? `${id}-hint` : undefined, className: inputClass };
   return (
@@ -212,6 +221,11 @@ function Field({ field: f, value, onChange }: { field: ToolField; value: string 
       <label htmlFor={id} className="text-sm font-medium">{f.label}{f.required ? "" : <span className="font-normal text-muted-foreground"> (optional)</span>}</label>
       {f.type === "select" ? (
         <select {...common} onChange={(e) => onChange(e.target.value)}>{f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+      ) : f.type === "draft" ? (
+        <select {...common} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{choices.length ? (f.required ? "Choose one" : "Not chosen") : "No draft is ready"}</option>
+          {choices.map((d) => <option key={d.id} value={d.id}>{d.title.slice(0, 90)}{d.channel ? ` (${d.channel})` : ""}</option>)}
+        </select>
       ) : long ? (
         <textarea {...common} rows={3} onChange={(e) => onChange(e.target.value)} />
       ) : (

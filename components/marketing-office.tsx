@@ -101,7 +101,7 @@ const BOTS: BotNode[] = [
   {
     id: "publisher",
     name: "Social & CMS Publisher",
-    role: "WordPress REST/MCP, Blogspot, Custom Webhook, LinkedIn, X, IG & Email",
+    role: "WordPress, custom websites, LinkedIn & Email",
     icon: Send,
     color: "#14b8a6",
     x: 310,
@@ -109,7 +109,7 @@ const BOTS: BotNode[] = [
     status: "awaiting",
     tools: ["publish_article", "check_sent_articles", "publish_social_post", "send_newsletter", "reply_in_community"],
     inputs: "Founder-approved content_items + Policy Gate pass",
-    outputs: "Live posts, IndexNow pings, PDF / Word (.docx) exports",
+    outputs: "Articles, LinkedIn posts and newsletters that went out",
     collaboratesWith: ["Planner & Scheduler Bot", "Ads & Analytics Bot"],
   },
   {

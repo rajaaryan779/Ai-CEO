@@ -191,9 +191,11 @@ async function reportMarketingCompletion(
   if (!target) return null;
 
   const fromName = MARKETING_BOTS.find((b) => b.id === fromBot)?.name ?? fromBot;
+  const savedDrafts = [toolResult.data?.content_id, ...(Array.isArray(toolResult.data?.drafts) ? (toolResult.data.drafts as Array<{ content_id?: unknown }>).map((d) => d?.content_id) : [])]
+    .filter((id): id is string => typeof id === "string");
   const description =
     `[handoff:${hop + 1}] ${fromName} finished and handed this to you. What it found: ${toolResult.summary.slice(0, 1000)}\n` +
-    (typeof toolResult.data?.content_id === "string" ? `The draft it saved has content_id ${toolResult.data.content_id}; work on that one only.\n` : "") +
+    (savedDrafts.length ? `Work only on what it saved, content_id: ${savedDrafts.join(", ")}.\n` : "") +
     "Act on it with your own tools, working from the saved research (search the company documents for it).";
   const base = { objective_id: task.objective_id, agent: "marketing", status: "queued" };
   let { data: created, error } = await supabase

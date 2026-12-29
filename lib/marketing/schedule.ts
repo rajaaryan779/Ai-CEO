@@ -61,7 +61,7 @@ export const formatSlot = (at: Date, timeZone: string) =>
 
 const SCHEDULABLE = new Set(["social", "article", "newsletter"]);
 
-export async function scheduleDrafts(businessId: string, opts: { contentId?: string; startDate?: string; campaign?: string; max?: number } = {}) {
+export async function scheduleDrafts(businessId: string, opts: { contentIds?: string[]; startDate?: string; campaign?: string; max?: number } = {}) {
   const { items, timeZone, caps, website } = await loadCalendar(businessId);
   const now = new Date();
   const start = opts.startDate ? parseLocal(opts.startDate, timeZone) : now;
@@ -69,13 +69,15 @@ export async function scheduleDrafts(businessId: string, opts: { contentId?: str
   const booked = bookedFrom(items);
 
   let todo = items.filter((i) => SCHEDULABLE.has(i.kind) && ["draft", "approved"].includes(i.status) && !i.scheduled_for);
-  if (opts.contentId) {
-    const item = items.find((i) => i.id === opts.contentId);
-    if (!item) throw new Error(`no saved draft with id ${opts.contentId}`);
-    if (!todo.includes(item)) {
-      throw new Error(item.scheduled_for ? `"${item.title}" is already scheduled` : `a ${item.status} ${item.kind} can't be scheduled`);
-    }
-    todo = [item];
+  if (opts.contentIds?.length) {
+    todo = [...new Set(opts.contentIds)].map((id) => {
+      const item = items.find((i) => i.id === id);
+      if (!item) throw new Error(`no saved draft with id ${id}`);
+      if (!todo.includes(item)) {
+        throw new Error(item.scheduled_for ? `"${item.title}" is already scheduled` : `a ${item.status} ${item.kind} can't be scheduled`);
+      }
+      return item;
+    });
   }
 
   const scheduled: { content_id: string; title: string; channel: string; at: string; local: string }[] = [];

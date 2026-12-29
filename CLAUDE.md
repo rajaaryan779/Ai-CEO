@@ -73,5 +73,6 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 - Tested end to end in the app with real models: a goal using Marketing and Sales (planned, run, corrected, closed as met), CEO chat, posts, carousels, articles, scheduling, approval, practice publishing, the sample Meta Ads report, the CFO review and pausing.
 - Keys saved: CEO, SEO Bot and Intelligence Bot (all NVIDIA). Sales, the executives and the other Marketing bots still need a key or the CLI login.
 - No KPI data and no outside tools (MCP) are connected yet.
-- Not tried yet: a goal with a target number, sending a newsletter, and publishing to a real WordPress site, custom website, LinkedIn or Meta account.
+- Sending a newsletter stops until the Company page has a postal address, `UNSUBSCRIBE_SECRET` is set and there are subscribers.
+- Not tried yet: a goal with a target number, and publishing to a real WordPress site, custom website, LinkedIn or Meta account.
 - The company profile is still nearly empty (the name is "My Business"), and agents copy that name into what they write.

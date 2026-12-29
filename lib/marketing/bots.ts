@@ -128,7 +128,7 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     id: "publisher",
     name: "Social & CMS Publisher",
     title: "Multi-Channel Distribution Bot",
-    roleSummary: "Publishes gated drafts to WordPress, Blogspot, Webhooks, LinkedIn, X, IG & Resend.",
+    roleSummary: "Publishes approved articles to WordPress or a custom website, posts to LinkedIn and sends newsletters by email.",
     color: "#14b8a6",
     animation: "publishing",
     deskZone: "Publish Terminal",
@@ -137,7 +137,7 @@ export const MARKETING_BOTS: MarketingBotDef[] = [
     defaultTools: ["publish_article", "check_sent_articles", "publish_social_post", "send_newsletter", "reply_in_community"],
     defaultHandoffTargets: ["analytics"],
     inputs: "Founder-approved content_items + Policy & Claims Gate pass",
-    outputs: "Live posts, IndexNow pings, PDF / Word (.docx) exports",
+    outputs: "Articles, LinkedIn posts and newsletters that went out",
   },
   {
     id: "analytics",

@@ -91,8 +91,11 @@ export async function plan_content_calendar(params: Record<string, unknown>, may
   if (error) throw new Error(`could not queue the writing tasks: ${error.message}`);
   return {
     status: "ok",
-    summary: `Planned ${pieces.length} pieces for the next ${days} days and queued a writing task for each. Run the ones you want; finished drafts then get their slots from schedule_content`,
-    data: { days, theme: theme || null, pieces, task_ids: (tasks ?? []).map((t) => t.id), handoff: false },
+    summary: `Planned ${pieces.length} ${pieces.length === 1 ? "piece" : "pieces"} for the next ${days} days, each with a writing task waiting. Run the ones you want, then use "Give drafts a slot"`,
+    data: {
+      report: `# Plan for the next ${days} days\n\n${pieces.map((p) => `- **${p.channel}, ${p.type.replace(/_/g, " ")}:** ${p.topic}${p.why ? `. ${p.why}` : ""}`).join("\n")}`,
+      days, theme: theme || null, pieces, task_ids: (tasks ?? []).map((t) => t.id), handoff: false,
+    },
   };
 }
 
@@ -100,7 +103,7 @@ export async function schedule_content(params: Record<string, unknown>, maybeCtx
   const ctx = need(maybeCtx);
   const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   const { scheduled, skipped, timeZone } = await scheduleDrafts(ctx.businessId, {
-    contentId: text(params.content_id),
+    contentIds: [params.content_id, ...(Array.isArray(params.content_ids) ? params.content_ids : [])].map(text).filter((id): id is string => !!id),
     startDate: text(params.start_date),
     campaign: text(params.campaign),
     max: clamp(params.max, 1, 25, 10),

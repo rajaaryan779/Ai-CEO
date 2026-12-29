@@ -9,6 +9,10 @@ import { getOrCreateDirectObjective } from "@/lib/agents/direct-objective";
 import { parseProfile } from "@/lib/company/profile";
 import { readJsonObject } from "@/lib/api/guards";
 import { guarded } from "@/lib/auth/guard";
+import { resolveSite } from "@/lib/connectors/article-site";
+import { emailLive } from "@/lib/connectors/email";
+import { resolveSource } from "@/lib/meta-ads/source";
+import { htmlToText } from "@/lib/marketing/seo";
 
 // Run one of a bot's tools by hand, and read the results.
 // GET: recent runs and what is set up. GET ?task=<id>: one full result. POST {tool, params}: start a run.
@@ -21,6 +25,32 @@ const SCORES = [
   { kind: "seo_readiness", label: "AEO (quoted by AI)", key: "aeo", unit: "/100", tool: "score_ai_readiness" },
   { kind: "seo_citations", label: "Picked by our AI search", key: "picked_pct", unit: "%", tool: "probe_ai_citations" },
 ] as const;
+
+// "ok", "sample", or what is missing, in words the founder can act on.
+function adsStatus(): string {
+  try {
+    return resolveSource(process.env).mode === "live" ? "ok" : "sample";
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+function siteStatus(): string {
+  try {
+    return resolveSite(process.env) ? "ok" : "none";
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+// The text of drafts a run saved, so a writing tool's result can be read in place.
+async function savedText(businessId: string, data: Record<string, unknown>): Promise<string | null> {
+  const drafts = Array.isArray(data.drafts) ? (data.drafts as Array<{ content_id?: unknown }>) : [];
+  const ids = [data.content_id, ...drafts.map((d) => d?.content_id)].filter((id): id is string => typeof id === "string" && UUID_RE.test(id));
+  if (!ids.length) return null;
+  const { data: rows } = await getSupabase().from("content_items").select("id, kind, channel, title, body").eq("business_id", businessId).in("id", ids);
+  return (rows ?? []).map((r) => `## ${r.title}\n\n${r.kind === "article" ? htmlToText(r.body) : r.body}`).join("\n\n---\n\n") || null;
+}
 
 async function seoScores(businessId: string, host: string | null) {
   let query = getSupabase()
@@ -66,13 +96,15 @@ async function handleGet(request: Request, context: Ctx) {
       const { data: doc } = await supabase.from("documents").select("body").eq("id", data.document_id).eq("business_id", business.id).maybeSingle();
       report = (doc?.body as string | undefined) ?? null;
     }
+    if (!report) report = await savedText(business.id, data);
     return NextResponse.json({ id: task.id, description: task.description, status: task.status, created_at: task.created_at, summary: result?.summary ?? null, error: result?.reason ?? null, report, data });
   }
 
   const profile = parseProfile(business.profile);
   const website = profile.ok ? (profile.profile.website ?? null) : null;
   const host = website ? new URL(website).hostname.toLowerCase().replace(/^www\./, "") : null;
-  const [{ data: runs, error }, scores] = await Promise.all([
+  const usesDrafts = MARKETING_BOTS.find((b) => b.id === botId)?.defaultTools.some((t) => TOOL_FORMS[t]?.fields.some((f) => f.type === "draft"));
+  const [{ data: runs, error }, scores, { data: drafts }] = await Promise.all([
     supabase
       .from("tasks")
       .select("id, description, status, created_at, summary:result->>summary, error:result->>reason, objectives!inner(business_id)")
@@ -81,16 +113,24 @@ async function handleGet(request: Request, context: Ctx) {
       .order("created_at", { ascending: false })
       .limit(12),
     botId === "seo" ? seoScores(business.id, host) : Promise.resolve([]),
+    usesDrafts
+      ? supabase.from("content_items").select("id, kind, channel, title, status, scheduled_for").eq("business_id", business.id).order("created_at", { ascending: false }).limit(100)
+      : Promise.resolve({ data: [] }),
   ]);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({
     runs: (runs ?? []).map((r) => ({ id: r.id, description: r.description, status: r.status, created_at: r.created_at, summary: r.summary, error: r.error })),
     scores,
+    drafts: drafts ?? [],
     setup: {
       website,
       paused: business.status === "paused",
       search_console: Boolean(process.env.GSC_SERVICE_ACCOUNT_JSON?.trim()),
       google_key: Boolean(process.env.GOOGLE_API_KEY?.trim()),
+      article_site: siteStatus(),
+      linkedin: Boolean(process.env.LINKEDIN_ACCESS_TOKEN && process.env.LINKEDIN_AUTHOR_URN),
+      email: emailLive(),
+      meta_ads: adsStatus(),
       company: { name: business.name, type: business.type, goal: business.goal, profile: profile.ok ? profile.profile : {} },
     },
   });
@@ -112,7 +152,16 @@ async function handlePost(request: Request, context: Ctx) {
   if (!scope?.enabled) return NextResponse.json({ error: "This bot is paused. Turn it on in Settings." }, { status: 409 });
   if (scope.blocked.includes(tool)) return NextResponse.json({ error: "This tool is blocked in the bot's settings." }, { status: 409 });
 
-  const about = Object.values(params).map((v) => (Array.isArray(v) ? v.map((x) => (typeof x === "object" ? ((x as { url?: string; name?: string } | null)?.url ?? (x as { name?: string } | null)?.name ?? "") : x)).join(", ") : String(v))).filter((v) => v && v !== "true").join(" · ").slice(0, 160);
+  // Name the draft in the task, not its id.
+  const named = { ...params };
+  if (typeof params.content_id === "string") {
+    const { data: item } = UUID_RE.test(params.content_id)
+      ? await getSupabase().from("content_items").select("title").eq("id", params.content_id).eq("business_id", business.id).maybeSingle()
+      : { data: null };
+    if (!item) return NextResponse.json({ error: "That draft no longer exists. Pick another one." }, { status: 400 });
+    named.content_id = item.title;
+  }
+  const about = Object.values(named).map((v) => (Array.isArray(v) ? v.map((x) => (typeof x === "object" ? ((x as { url?: string; name?: string } | null)?.url ?? (x as { name?: string } | null)?.name ?? "") : x)).join(", ") : String(v))).filter((v) => v && v !== "true").join(" · ").slice(0, 160);
   const { data: task, error } = await getSupabase()
     .from("tasks")
     .insert({ objective_id: await getOrCreateDirectObjective(business.id), agent: "marketing", bot_id: botId, delegated_by: "founder", description: `${form.label}${about ? `: ${about}` : ""}`, priority: "high", status: "queued" })
