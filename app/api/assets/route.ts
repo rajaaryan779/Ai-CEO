@@ -103,6 +103,8 @@ async function handleGet(request: Request) {
     department: (d.department as string) ?? "global",
     agent_key: inferBotKeyFromText(`${d.title ?? ""} ${(d.body as string)?.slice(0, 200) ?? ""}`),
     excerpt: String(d.body ?? "").slice(0, 360),
+    download_url: `/api/marketing/deliverables?document=${d.id}`,
+    format: "md",
     created_at: (d.updated_at as string) || (d.created_at as string),
   }));
 
@@ -113,7 +115,7 @@ async function handleGet(request: Request) {
       title: file.filename,
       kind: `file:${file.format}`,
       department: "marketing",
-      agent_key: "marketing:intel",
+      agent_key: file.filename.includes("meta-ads-report") ? "marketing:analytics" : "marketing:intel",
       excerpt: `Stored ${file.format.toUpperCase()} deliverable (${(file.size_bytes / 1024).toFixed(1)} KB)`,
       download_url: file.download_url,
       format: file.format,

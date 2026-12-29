@@ -1,5 +1,6 @@
 import { getSupabase } from "@/lib/supabase/server";
 import { notify } from "@/lib/notify";
+import { reportToCeo } from "@/lib/agents/ceo-reports";
 import { supervisorOf, teamFor } from "@/lib/team";
 
 const HOUR = 36e5;
@@ -47,6 +48,7 @@ export async function expireApproval(taskId: string) {
     type: "approval_expired",
     payload: result,
   });
+  await reportToCeo(businessId, { id: task.id as string, agent: task.agent as string }, { ok: false, summary: result.reason });
   await notify({
     type: "approval_expired",
     title: `Approval expired: a ${task.agent} action was cancelled`,
@@ -70,7 +72,7 @@ export async function approvalDeadline(taskId: string) {
 
 // Catch-up for tasks held before the timer existed, or whose timer was lost.
 // Age counts from the policy decision that held the task.
-export async function expireOverdueApprovals(businessId: string) {
+export async function expireOverdueApprovals(businessId: string, onExpired?: (taskId: string) => Promise<void>) {
   const supabase = getSupabase();
   const ttl = await ttlFor(businessId);
   const { data: pending } = await supabase
@@ -93,7 +95,10 @@ export async function expireOverdueApprovals(businessId: string) {
   let expired = 0;
   for (const t of pending) {
     const heldAt = holds?.find((h) => h.task_id === t.id)?.created_at ?? t.created_at;
-    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) expired++;
+    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) {
+      expired++;
+      await onExpired?.(t.id);
+    }
   }
   return expired;
 }

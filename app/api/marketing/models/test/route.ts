@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { guardedFetch } from "@/lib/net/outbound";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
-import { normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
-import { patchLocalSecretMeta } from "@/lib/agents/local-store";
-import { checkStoredKeyTarget, loadStoredSecret } from "@/lib/agents/stored-secret";
+import { resolveRequestKey } from "@/lib/marketing/request-key";
+import { providerErrorMessage } from "@/lib/agents/provider-error";
 import { guarded } from "@/lib/auth/guard";
 
 const TestSchema = z.object({
@@ -35,24 +33,11 @@ async function handlePost(request: Request) {
     return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Invalid test payload" }, { status: 400 });
   }
 
-  let apiKey = parsed.data.api_key ?? "";
-  let endpointUrl = parsed.data.endpoint_url ?? "";
   const { provider, model_id: modelId, bot_id: botId } = parsed.data;
-
-  // No key in the request: use the bot's saved key, but only with the provider and
-  // endpoint it was saved with, so a request can't send the saved key elsewhere.
-  if (!apiKey && botId) {
-    const business = await getPrimaryBusiness().catch(() => null);
-    const stored = business ? await loadStoredSecret(business.id, botId) : null;
-    if (stored) {
-      const target = checkStoredKeyTarget(stored, provider, endpointUrl);
-      if (!target.ok) {
-        return NextResponse.json({ ok: false, error: target.error }, { status: 400 });
-      }
-      apiKey = stored.apiKey;
-      endpointUrl = target.endpointUrl;
-    }
-  }
+  // A saved key (bot_id) is only sent to its saved endpoint; caller URLs are SSRF-checked.
+  const key = await resolveRequestKey({ provider, apiKey: parsed.data.api_key, endpointUrl: parsed.data.endpoint_url, botId });
+  if (!key.ok) return NextResponse.json({ ok: false, error: key.error }, { status: key.status });
+  const { apiKey, endpointUrl } = key;
 
   if (!apiKey && provider !== "custom") {
     return NextResponse.json({ ok: false, error: "Enter or save an API key first to test." }, { status: 400 });
@@ -95,14 +80,14 @@ async function handlePost(request: Request) {
         headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(8_000),
+        redirect: "error",
       });
 
       if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
         return NextResponse.json({
           ok: false,
           latency_ms: Date.now() - started,
-          error: errJson.error?.message ?? errJson.message ?? `Model check returned HTTP ${res.status}`,
+          error: providerErrorMessage(await res.json().catch(() => ({})), "Model check", res.status),
         });
       }
     } catch (err) {
@@ -111,17 +96,6 @@ async function handlePost(request: Request) {
         latency_ms: Date.now() - started,
         error: err instanceof Error ? err.message : "Model ping failed",
       });
-    }
-  }
-
-  if (modelId && botId) {
-    try {
-      const business = await getPrimaryBusiness();
-      if (business) {
-        patchLocalSecretMeta(business.id, normalizeSecretLookupKey(botId), { model_id: modelId });
-      }
-    } catch {
-      // ignore
     }
   }
 

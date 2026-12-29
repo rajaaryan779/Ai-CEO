@@ -29,7 +29,7 @@ async function grounding(ctx: ToolCtx) {
     supabase.from("claims_library").select("claim_text, metric_value, status, expires_at").eq("business_id", ctx.businessId),
     supabase.from("policies").select("limits").eq("business_id", ctx.businessId),
   ]);
-  const activeClaims = ((claims ?? []) as ClaimRecord[]).filter((c) => c.status !== "retired");
+  const activeClaims = ((claims ?? []) as ClaimRecord[]).filter((c) => c.status !== "retired" && c.status !== "proposed");
   const facts = `${company.brief}\n${company.knowledge}`;
   // `source` is founder-supplied text (a task's details, a saved article) whose numbers may be reused.
   const check = (text: string, opts: { platform?: string; source?: string } = {}) => {

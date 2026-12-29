@@ -27,15 +27,17 @@ Connect the repository; `netlify.toml` has the build settings. Then, signed out,
 | Area | Local | Netlify |
 |---|---|---|
 | Background work | runs after the response | background function, up to 15 minutes |
-| Unanswered approvals, campaign checkpoints | swept when you plan | scheduled function every 15 minutes |
+| Unanswered approvals, campaign checkpoints, daily monitoring | the running server, every 15 minutes | scheduled function every 15 minutes |
 | Knowledge search | vector + full text | full text only |
 | Research report files | kept in `.local-data/` | temporary |
 | MCP servers over `stdio` | allowed in development | refused |
 
 A normal request is stopped after 60 seconds, so a very slow model can time out planning or chat.
 
-Local development now also needs sign-in: set `SESSION_SECRET` and `ALLOWED_EMAILS` in `.env.local`
-and add the user in the local Supabase Studio.
+`npm run dev` needs none of this: with neither `SESSION_SECRET` nor `ALLOWED_EMAILS` set it has no
+sign-in, listens on this computer only, and may use the public key on a database that is not locked
+yet. Setting the two turns sign-in on. `npm start` (a production build) always needs them, and
+`SUPABASE_SERVICE_ROLE_KEY`.
 
 ## Alternatives
 - **Vercel**: runs long requests more easily; its free plan is for non-commercial use only.

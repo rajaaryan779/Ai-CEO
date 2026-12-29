@@ -1,5 +1,5 @@
 import { getSupabase } from "@/lib/supabase/server";
-import { generateJson } from "@/lib/agents/claude-cli";
+import { generateJsonForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { ReportSchema } from "@/lib/agents/schemas";
 import { companyBrief, parseProfile, runwayMonths, type Profile } from "@/lib/company/profile";
 import { budgetsFor, spendBlockedReason, todaySpendUsd, ALL_AGENTS, DAILY_COST_CAP_USD } from "@/lib/policy/budget";
@@ -368,7 +368,8 @@ export async function runExecutive(id: ReviewerId) {
   const exec = EXECUTIVES[id];
   try {
     const facts = await exec.facts(business);
-    const report = await generateJson(
+    const report = await generateJsonForAgent(
+      await resolveAgentModelConfig(business.id, id),
       ReportSchema,
       `${exec.role}\n\nThe company:\n${companyBrief(business, profileOf(business))}\n\n` +
         "Use only the numbers in FACTS and never invent numbers, names or events. If a fact is missing, or " +

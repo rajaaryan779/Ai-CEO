@@ -83,10 +83,10 @@ beforeEach(() => {
 });
 
 const timer = () => queueDuePosts("b1", { auto: true });
-// What the founder's approval followed by a practice run leaves behind.
-const practiceRun = () => {
+// What an approval followed by a failed publish leaves behind.
+const failedPublish = () => {
   item().status = "approved";
-  db.tasks.forEach((t) => (t.status = "done"));
+  db.tasks.forEach((t) => (t.status = "failed"));
 };
 
 test("the timer asks for approval once, and forces it", async () => {
@@ -97,25 +97,35 @@ test("the timer asks for approval once, and forces it", async () => {
   assert.equal(globalThis.asked.length, 1);
 });
 
-test("a practice run or a failed publish is not asked again by the timer", async () => {
+test("a failed publish is not asked again by the timer", async () => {
   await timer();
-  practiceRun();
+  failedPublish();
   for (let i = 0; i < 3; i++) await timer();
   assert.equal(globalThis.asked.length, 1);
   // The button is the founder's own request.
   await queueDuePosts("b1");
   assert.equal(globalThis.asked.length, 2);
-  practiceRun();
+  failedPublish();
   await timer();
   assert.equal(globalThis.asked.length, 2);
 });
 
+test("a practice run is not asked again, even after an edit, until it gets a new time", async () => {
+  await timer();
+  item().status = "approved";
+  db.events.push({ business_id: "b1", type: "publish_attempt", created_at: new Date().toISOString(), payload: { content_id: "c1", dry_run: true } });
+  item().body = "Better words.";
+  await timer();
+  await queueDuePosts("b1");
+  assert.equal(globalThis.asked.length, 1);
+});
+
 test("a new time or new words are asked about again", async () => {
   await timer();
-  practiceRun();
+  failedPublish();
   item().scheduled_for = ago(30_000);
   await timer();
-  practiceRun();
+  failedPublish();
   item().body = "Better words.";
   await timer();
   assert.equal(globalThis.asked.length, 3);

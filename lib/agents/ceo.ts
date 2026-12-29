@@ -1,28 +1,78 @@
 import { getSupabase } from "@/lib/supabase/server";
-import { PlanSchema } from "@/lib/agents/schemas";
-import { generateJson } from "@/lib/agents/claude-cli";
+import { PlanSchema, type PlanTask } from "@/lib/agents/schemas";
+import { generateJsonForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { DEPARTMENT_IDS, departmentDef } from "@/lib/agents/registry";
 import { intelligenceBrief } from "@/lib/knowledge/search";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
 import { knowledgePack } from "@/lib/knowledge/cag";
-import { findMember, teamBrief, teamFor } from "@/lib/team";
+import { findMember, teamBrief, teamFor, type TeamMember } from "@/lib/team";
 import { announceHumanTask } from "@/lib/agents/human";
 import { campaignBrief } from "@/lib/campaigns/math";
-import { MARKETING_BOTS } from "@/lib/marketing/bots";
+import { companySituation } from "@/lib/agents/ceo-context";
+import { botsForCeo } from "@/lib/marketing/bots";
 
 const DEPARTMENT_LIST = DEPARTMENT_IDS.map((id) => `'${id}' (${departmentDef(id).summary})`).join(", ");
 
-const PLAN_SHAPE =
-  `{"tasks": [{"agent": ${[...DEPARTMENT_IDS, "human"].map((id) => `"${id}"`).join("|")}, ` +
+const CEO_BOTS = botsForCeo(process.env);
+
+export const TASK_SHAPE =
+  `{"agent": ${[...DEPARTMENT_IDS, "human"].map((id) => `"${id}"`).join("|")}, ` +
   '"assignee": string (only when agent is "human": the team member\'s name), ' +
-  `"bot_id": ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `"${b.id}"`).join("|")} (only when agent is "marketing": the specialist bot), "description": string, ` +
-  '"priority": "low"|"medium"|"high", ' +
-  '"predicted_effect": {"metric": string, "expected_delta": number, "window_hours": number, "confidence": number (0-1)}}], ' +
+  `"bot_id": ${CEO_BOTS.map((b) => `"${b.id}"`).join("|")} (only when agent is "marketing": the specialist bot), "description": string, ` +
+  '"priority": "low"|"medium"|"high"|"critical", ' +
+  '"predicted_effect": {"metric": string, "expected_delta": number, "window_hours": number, "confidence": number (0-1)}}';
+
+const PLAN_SHAPE =
+  `{"tasks": [${TASK_SHAPE}], ` +
   '"rationale": string (2-3 sentences: why this plan beats the alternatives), ' +
   '"alternatives": [{"option": string, "why_not": string}] (1-3 approaches you considered and rejected)} ' +
   "(1 to 5 tasks)";
+
+// How the CEO hands out work; shared by planning and the review loop (ceo-review.ts).
+export const PLAN_GUIDE =
+  `These departments exist: ${DEPARTMENT_LIST}. ` +
+  "Assign each task to whichever department fits it best; use only the departments the objective " +
+  `actually needs. For a marketing task also pick the specialist bot_id: ${CEO_BOTS.map((b) => `'${b.id}' (${b.roleSummary})`).join(", ")}. ` +
+  "Competitor, market and customer research goes to 'intel'. " +
+  "Use agent \"human\" with a team member's name as assignee only for work that needs a " +
+  "person: signing, paying, hiring decisions, calls or meetings, or anything no department's tools can do. " +
+  "Keep each task to one " +
+  "concrete action, with specific numbers (e.g. a dollar amount) when relevant.";
+
+// Queues the CEO's tasks under a goal and tells any person who was given one.
+export async function insertPlanTasks(businessId: string, objectiveId: string, planned: PlanTask[], team: TeamMember[]) {
+  const supabase = getSupabase();
+  const base = (t: PlanTask) => ({
+    objective_id: objectiveId,
+    agent: t.agent,
+    assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
+    description: t.description,
+    status: "queued",
+    predicted_effect: t.predicted_effect,
+  });
+  let { data, error } = await supabase
+    .from("tasks")
+    .insert(
+      planned.map((t) => ({
+        ...base(t),
+        bot_id: t.agent === "marketing" ? (t.bot_id ?? null) : null,
+        priority: t.priority ?? "medium",
+        delegated_by: "ceo",
+      })),
+    )
+    .select();
+  if (error && /priority|delegated_by|schema cache/i.test(error.message)) {
+    ({ data, error } = await supabase.from("tasks").insert(planned.map(base)).select());
+  }
+  if (error) throw error;
+  const created = data ?? [];
+  for (const t of created.filter((x) => x.agent === "human")) {
+    await announceHumanTask(businessId, t, team.find((m) => m.id === t.assignee_id) ?? null, "ceo");
+  }
+  return created;
+}
 
 // Flow A (STEVE_PLAN.md 2.3): objective -> structured plan -> queued tasks.
 export async function planForObjective(objectiveId: string) {
@@ -51,24 +101,17 @@ export async function planForObjective(objectiveId: string) {
   const blocked = await spendBlockedReason(business.id, "ceo");
   if (blocked) throw new Error(blocked);
 
-  const { data: snapshots } = await supabase
-    .from("kpi_snapshots")
-    .select("metric, value, ts")
-    .eq("business_id", business.id)
-    .order("ts", { ascending: false })
-    .limit(50);
-
-  const latestByMetric = new Map<string, number>();
-  for (const row of snapshots ?? []) {
-    if (!latestByMetric.has(row.metric)) latestByMetric.set(row.metric, Number(row.value));
-  }
-
-  const { data: lessons } = await supabase
-    .from("lessons")
-    .select("agent, text, confidence")
-    .order("source", { ascending: true })
-    .order("confidence", { ascending: false })
-    .limit(5);
+  // This business's lessons (unscoped older rows still count); the unfiltered query
+  // covers a DB without 20261219000000_lessons_scope.sql.
+  const lessonsQuery = (scoped: boolean) => {
+    const q = supabase.from("lessons").select("agent, text, confidence");
+    return (scoped ? q.or(`business_id.eq.${business.id},business_id.is.null`) : q)
+      .order("source", { ascending: true })
+      .order("confidence", { ascending: false })
+      .limit(5);
+  };
+  const scopedLessons = await lessonsQuery(true);
+  const lessons = scopedLessons.error ? (await lessonsQuery(false)).data : scopedLessons.data;
 
   const profile = parseProfile(business.profile);
   const companyText = companyBrief(business, profile.ok ? profile.profile : {});
@@ -77,24 +120,12 @@ export async function planForObjective(objectiveId: string) {
   const { data: campaign } = objective.campaign_id
     ? await supabase.from("campaigns").select("*").eq("id", objective.campaign_id).maybeSingle()
     : { data: null };
-  const [retrieved, pack, intelText, { data: deptReports }] = await Promise.all([
+  const [retrieved, pack, intelText, situation] = await Promise.all([
     retrieveKnowledge({ businessId: business.id, agentKey: "ceo", query: objective.text }),
     knowledgePack({ businessId: business.id, agentKey: "ceo" }),
     intelligenceBrief(business.id),
-    supabase
-      .from("events")
-      .select("agent, payload, created_at")
-      .eq("business_id", business.id)
-      .eq("type", "department_report_to_ceo")
-      .order("created_at", { ascending: false })
-      .limit(8),
+    companySituation(business.id),
   ]);
-  const ceoKnowledgeUpdates = (deptReports ?? [])
-    .map((r) => {
-      const p = r.payload as { from_department?: string; bot_id?: string; summary?: string } | null;
-      return `- [${p?.from_department ?? r.agent}/${p?.bot_id ?? "head"}] ${p?.summary ?? "completed task"}`;
-    })
-    .join("\n");
   if (retrieved.chunks.length) {
     await supabase.from("events").insert({
       business_id: business.id,
@@ -104,31 +135,25 @@ export async function planForObjective(objectiveId: string) {
     });
   }
 
-  const plan = await generateJson(
+  const plan = await generateJsonForAgent(
+    await resolveAgentModelConfig(business.id, "ceo"),
     PlanSchema,
     "You are the CEO of the company described in the prompt. You never act directly — you only " +
       "turn an objective into a short plan of concrete tasks for department agents. " +
       "Fit every task to this company's product, customers and pricing, never cross its red lines, " +
       "and keep any spend proportional to its monthly burn and runway. " +
-      `These departments exist: ${DEPARTMENT_LIST}. ` +
-      "Assign each task to whichever department fits it best; use only the departments the objective " +
-      `actually needs. For a marketing task also pick the specialist bot_id: ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `'${b.id}' (${b.roleSummary})`).join(", ")}. ` +
-      "Competitor, market and customer research goes to 'intel'. " +
-      "Use agent \"human\" with a team member's name as assignee only for work that needs a " +
-      "person: signing, paying, hiring decisions, calls or meetings, or anything no department's tools can do. " +
-      "Keep each task to one " +
-      "concrete action, with specific numbers (e.g. a dollar amount) when relevant. Explain why you chose " +
+      `${PLAN_GUIDE} ` +
+      "Explain why you chose " +
       `this plan and which approaches you rejected, for the founder's decision log. JSON shape: ${PLAN_SHAPE}` +
       (pack ? `\n\n${pack}` : ""),
     [
       companyText,
       `Objective: ${objective.text} (target: ${objective.target_metric} -> ${objective.target_value})`,
       ...(campaign ? [campaignBrief(campaign)] : []),
-      `Current KPIs: ${JSON.stringify(Object.fromEntries(latestByMetric))}`,
+      `Company right now (weigh the executives' advice; put effort where the company is lagging):\n${situation}`,
       `Lessons so far: ${lessons?.length ? JSON.stringify(lessons) : "none yet"}`,
       `Relevant company documents (follow them when they apply; cite as [n]):\n${retrieved.contextText || "No matching company documents."}`,
       ...(intelText ? [intelText] : []),
-      ...(ceoKnowledgeUpdates ? [`Recent department reports to AI CEO:\n${ceoKnowledgeUpdates}`] : []),
       `Team (people who can take human tasks):\n${teamBrief(team)}`,
     ].join("\n"),
     async (costUsd, usage) => {
@@ -141,45 +166,7 @@ export async function planForObjective(objectiveId: string) {
     },
   );
 
-  let { data: insertedTasks, error: insertError } = await supabase
-    .from("tasks")
-    .insert(
-      plan.tasks.map((t) => ({
-        objective_id: objectiveId,
-        agent: t.agent,
-        assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
-        description: t.description,
-        bot_id: t.agent === "marketing" ? (t.bot_id ?? null) : null,
-        priority: t.priority ?? "medium",
-        delegated_by: "ceo",
-        status: "queued",
-        predicted_effect: t.predicted_effect,
-      })),
-    )
-    .select();
-  if (insertError && /priority|delegated_by|schema cache/i.test(insertError.message)) {
-    const retry = await supabase
-      .from("tasks")
-      .insert(
-        plan.tasks.map((t) => ({
-          objective_id: objectiveId,
-          agent: t.agent,
-          assignee_id: t.agent === "human" ? (findMember(team, t.assignee)?.id ?? null) : null,
-          description: t.description,
-          status: "queued",
-          predicted_effect: t.predicted_effect,
-        })),
-      )
-      .select();
-    insertedTasks = retry.data;
-    insertError = retry.error;
-  }
-  if (insertError) throw insertError;
-  const createdTasks = insertedTasks ?? [];
-
-  for (const t of createdTasks.filter((x) => x.agent === "human")) {
-    await announceHumanTask(business.id, t, team.find((m) => m.id === t.assignee_id) ?? null, "ceo");
-  }
+  const createdTasks = await insertPlanTasks(business.id, objectiveId, plan.tasks, team);
 
   await supabase.from("events").insert({
     business_id: business.id,
