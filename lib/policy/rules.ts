@@ -71,5 +71,10 @@ export function evaluateRules(rules: Rule[], action: PolicyAction): PolicyDecisi
   }
   const held = rules.find((r) => r.action === "require_approval" && applies(r));
   if (held) return { decision: "require_approval", reason: reason(held) };
+  // Words that leave the company wait for the founder even when no rule was set up;
+  // only an "allow" rule the founder wrote for them lifts that.
+  if (action.public && !rules.some((r) => r.action === "allow" && applies(r))) {
+    return { decision: "require_approval", reason: "publishing needs your approval" };
+  }
   return { decision: "allow", reason: "no rule applies" };
 }

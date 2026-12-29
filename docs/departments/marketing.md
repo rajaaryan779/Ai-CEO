@@ -17,11 +17,11 @@ The sections below are the spec. This is what the code does now; anything not li
   | `seo` | SEO / GEO / AEO Bot | `draft_seo_article`, `plan_seo_refresh` |
   | `creative` | Content & Creative Bot | `draft_social_post`, `draft_newsletter`, `draft_press_release`, `draft_community_reply` |
   | `scheduler` | Planner & Scheduler Bot | none yet |
-  | `publisher` | Social & CMS Publisher | `publish_article`, `publish_social_post`, `send_newsletter`, `reply_in_community` |
-  | `analytics` | Meta Ads & Analytics Bot | none yet |
+  | `publisher` | Social & CMS Publisher | `publish_article`, `check_sent_articles`, `publish_social_post`, `send_newsletter`, `reply_in_community` |
+  | `analytics` | Meta Ads & Analytics Bot | `report_meta_ads` |
 
 - **Task flow.** The CEO (`lib/agents/ceo.ts`) plans tasks and, for marketing, picks a `bot_id` (only bots with tools). `runDeptTask` (`lib/agents/department.ts`) narrows the tool list to that bot (`botScopeFor` / `scopeDeptToBot`; paused bot = task stays queued), adds its skill file (`lib/marketing/skills/<bot>.md`, today only `intel.md`), uses the bot's own model and key (`resolveAgentModelConfig`, `lib/agents/llm-adapter.ts`), then runs the policy check and the tool. Per-bot "needs approval" and "blocked" tool lists come from Bot Settings.
-- **Reports and handoffs.** After a marketing tool finishes, the bot reports to Marketing Head (a `marketing_handoffs` row to `marketing_head`), Marketing Head reports to the CEO (`events` type `department_report_to_ceo`, read into the CEO's next plan), and if `marketing_department_settings.auto_handoff` is on, a handoff to the bot's first handoff target is logged. Handoffs are a trace (shown in **Collab & Feedback**); they do not create tasks.
+- **Reports and handoffs.** After a marketing tool finishes, the bot reports to Marketing Head (a `marketing_handoffs` row to `marketing_head`), Marketing Head reports to the CEO (`events` type `department_report_to_ceo`, for failed tasks too; the CEO reads it when it plans, chats and reviews the goal), and if `marketing_department_settings.auto_handoff` is on, a handoff to the bot's first handoff target is logged. Handoffs are a trace (shown in **Collab & Feedback**); they do not create tasks.
 - **Chat vs Delegate Task.** Every agent page has a chat panel (`components/agent-chat-panel.tsx`, `POST /api/agents/[agentKey]/chat`). **Chat** cannot run tools or save anything (`lib/agents/chat.ts`; a tool-call reply is rewritten into "switch to Delegate Task"). **Delegate Task** creates a prioritized task (Marketing Head can target a bot) and runs it through `runDeptTask`; delegating to the CEO creates an objective and a plan.
 - **Knowledge (three scopes).** Company (home **Database** tab and `/knowledge`), department (Marketing workspace **Database & RAG** tab) and agent (each agent's **Documents** tab). Which of company/department a marketing agent reads is the scope switch `marketing_department_settings.knowledge_scope` (`department_only`, `global_and_department`, `global_only`), enforced in `lib/knowledge/retrieve.ts`; the agent's own scope is always read. Retrieval (local vectors + knowledge graph) and the CAG pack (messaging, brand, policy, pricing documents) go into chat, delegated tasks and the CEO's plan. Detail: [`docs/knowledge-rag.md`](../knowledge-rag.md), [`docs/knowledge-ui.md`](../knowledge-ui.md).
 - **Workspace UI.** `/departments/marketing` (`components/marketing/workspace-shell.tsx`) has tabs Employee Room, Employees & Hierarchy, Planner & Scheduler, Database & RAG, Connectors, Department Settings, Collab & Feedback. Each bot opens in its own window at `/departments/marketing/agents/[botId]` (tabs Workspace & Chat, Documents, Media; settings for model, per-agent API key, run policy, spend cap, tool permissions, handoffs). `/agents/marketing` shows Marketing Head with chat, credentials, knowledge base and the `MarketingOffice` panel.
@@ -131,7 +131,8 @@ Tool names must be unique across the registry (`lib/policy/scopes.ts` maps each 
 | `draft_press_release` | Drafts a release for a human to send | `{headline}` | template → `content_items` draft | Model + `content_items` | No | allow |
 | `draft_seo_article` | SEO/GEO article for a buying search, from the company profile and brand/messaging docs | `{keyword, product_url?, product_name?, angle?}` | built (model, `content_items` kind `article`) | - | No (draft) | allow |
 | `plan_seo_refresh` | Refresh plan for an existing page | `{url, keyword?}` | built (model) | - | No | allow |
-| `publish_article` | Posts an approved article | `{content_id}` | WordPress REST (`lib/connectors/wordpress.ts`), dry run until keys are set; lands as a WP draft unless `WORDPRESS_POST_STATUS=publish` | - | **Yes** | needs approval (public scope) |
+| `publish_article` | Sends an approved article to the connected website | `{content_id}` | WordPress or a custom site (`lib/connectors/article-site.ts`), practice run until one is set up; a draft unless the setting says `publish`; 2 new posts per day | - | **Yes** | needs approval (public scope) |
+| `check_sent_articles` | Finds sent drafts that have gone live | `{}` | Reads the website, saves the result in `content_items` | - | No | allow |
 | `draft_campaign_brief` | Creates a `campaigns` row in `draft` | brief fields (§5) | missing (campaigns are created on `/campaigns`) | Supabase | No | allow (founder approval is the campaign approval) |
 | `update_messaging_house` | Proposes a new version of the `messaging` document | `{section, change, evidence}` | missing; the Intelligence Bot's `propose_messaging_house` drafts a whole messaging house plus claims instead | Supabase `documents` | No | needs approval |
 | `draft_content_piece` | Hero/Hub article, script or one-pager | `{format, pillar, segment, campaign_id?}` | missing | Model + `content_items` | No | allow |
@@ -203,7 +204,7 @@ Health: gate failure rate; spam complaint rate; unsubscribe rate
 
 | From → To | What | Trigger |
 |---|---|---|
-| Marketing bot → Marketing Head → CEO (built) | Tool result summary (`marketing_handoffs`, `events` type `department_report_to_ceo`) | Every finished marketing tool |
+| Marketing bot → Marketing Head → CEO (built) | Tool result summary (`marketing_handoffs`, `events` type `department_report_to_ceo`) | Every finished or failed marketing task |
 | Marketing bot → next bot (built, trace only) | Handoff row to the bot's first handoff target | Tool finished and `auto_handoff` on |
 | Marketing → Growth | Messaging house, campaign brief, Help topics by pillar | Campaign approved; messaging update |
 | Growth → Marketing | Search queries and landing-page results that show which messages convert | Weekly review |

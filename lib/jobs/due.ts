@@ -9,3 +9,10 @@ export function campaignStep(c: CampaignClock, midpointDone: boolean, now = Date
   if (now >= end) return "readout";
   return !midpointDone && now >= start + (end - start) / 2 ? "midpoint" : null;
 }
+
+// One scheduled monitoring run a day while the latest switch says it is on.
+export function monitorDue(enabled: boolean, lastStartedAt: string | null, now = Date.now()): boolean {
+  if (!enabled) return false;
+  const last = Date.parse(lastStartedAt ?? "");
+  return !Number.isFinite(last) || now - last >= 24 * 3600_000;
+}

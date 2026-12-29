@@ -73,6 +73,17 @@ export function parseProfile(input: unknown): { ok: true; profile: Profile } | {
   return { ok: true, profile: Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => !isBlank(v))) };
 }
 
+// PUT /api/company: an omitted profile keeps the stored one; anything but a plain object is
+// rejected instead of being read as "empty" (which used to wipe the stored profile).
+// `profile: undefined` in the result means "leave the stored profile untouched".
+export function profileForUpdate(input: unknown): { ok: true; profile?: Profile } | { ok: false; error: string } {
+  if (input === undefined) return { ok: true };
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, error: "profile must be an object" };
+  }
+  return parseProfile(input);
+}
+
 export function runwayMonths(profile: Profile) {
   return profile.cash_usd != null && profile.monthly_burn_usd ? profile.cash_usd / profile.monthly_burn_usd : null;
 }

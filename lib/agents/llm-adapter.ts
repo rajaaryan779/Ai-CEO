@@ -16,6 +16,9 @@ import {
   type PromptPayload,
 } from "@/lib/agents/prompt-cache";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
+import { endpointUrlError } from "@/lib/marketing/endpoint-guard";
+import { providerErrorMessage } from "@/lib/agents/provider-error";
+import { fetchWhenBusy } from "@/lib/agents/provider-retry";
 
 export type { ChatTurn, PromptPayload };
 
@@ -45,7 +48,7 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<SecretProvider, string> = {
   openai: "gpt-4o-mini",
   openrouter: "openai/gpt-4o-mini",
   gemini: "gemini-2.5-flash",
-  nvidia: "meta/llama-3.3-70b-instruct",
+  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
   deepseek: "deepseek-chat",
   custom: "",
 };
@@ -138,7 +141,7 @@ export async function resolveAgentModelConfig(businessId: string, agentKey: stri
     apiKey,
     customHeaders: ((cfg?.custom_headers as Record<string, string>) ?? {}),
     systemPromptOverride: (cfg?.system_prompt_override as string | null) ?? null,
-    timeoutSec: Math.min(3600, Math.max(10, Number(cfg?.timeout_sec ?? 120))),
+    timeoutSec: Math.min(3600, Math.max(10, Number(cfg?.timeout_sec ?? 300))),
   };
 }
 
@@ -153,15 +156,14 @@ async function callProviderPayload(
   if (cfg.provider === "gemini") {
     const base = chatEndpointFor("gemini", cfg.endpointUrl);
     const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await guardedFetch(url, {
+    const res = await fetchWhenBusy(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(buildGeminiRequestBody(payload)),
       signal,
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(err.error?.message ?? `Gemini HTTP ${res.status}`);
+      throw new Error(providerErrorMessage(await res.json().catch(() => ({})), "Gemini", res.status));
     }
     const json = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -173,7 +175,7 @@ async function callProviderPayload(
 
   if (cfg.provider === "anthropic") {
     const url = chatEndpointFor("anthropic", cfg.endpointUrl);
-    const res = await guardedFetch(url, {
+    const res = await fetchWhenBusy(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -184,8 +186,7 @@ async function callProviderPayload(
       signal,
     });
     if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
+      throw new Error(providerErrorMessage(await res.json().catch(() => ({})), "Anthropic", res.status));
     }
     const json = (await res.json()) as { content?: Array<{ text?: string }> };
     const text = json.content?.map((c) => c.text ?? "").join("") ?? "";
@@ -202,7 +203,7 @@ async function callProviderPayload(
   };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const res = await guardedFetch(url, {
+  const res = await fetchWhenBusy(url, {
     method: "POST",
     headers,
     body: JSON.stringify(
@@ -211,8 +212,7 @@ async function callProviderPayload(
     signal,
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
-    throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
+    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status, model));
   }
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const text = json.choices?.[0]?.message?.content ?? "";
@@ -261,6 +261,10 @@ export async function generateTextForAgent(
 }
 
 async function resolveModelName(cfg: ResolvedAgentModel, apiKey: string): Promise<string> {
+  // Every provider call resolves the model first, so this also keeps a saved key
+  // from being sent to a private/metadata endpoint saved through any route.
+  const endpointError = await endpointUrlError(cfg.endpointUrl);
+  if (endpointError) throw new Error(`${cfg.agentKey}: ${endpointError}`);
   let model = cfg.modelId?.trim() || "";
   if (!model && apiKey) {
     const discovered = await discoverModels({
@@ -342,8 +346,7 @@ export async function streamPayloadForAgent(
       signal,
     });
     if (!res.ok || !res.body) {
-      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(err.error?.message ?? `Gemini HTTP ${res.status}`);
+      throw new Error(providerErrorMessage(await res.json().catch(() => ({})), "Gemini", res.status));
     }
     await consumeSseLines(res.body, (raw) => {
       try {
@@ -377,8 +380,7 @@ export async function streamPayloadForAgent(
       signal,
     });
     if (!res.ok || !res.body) {
-      const err = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      throw new Error(err.error?.message ?? `Anthropic HTTP ${res.status}`);
+      throw new Error(providerErrorMessage(await res.json().catch(() => ({})), "Anthropic", res.status));
     }
     await consumeSseLines(res.body, (raw) => {
       try {
@@ -431,8 +433,7 @@ export async function streamPayloadForAgent(
     });
   }
   if (!res.ok || !res.body) {
-    const err = (await res.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
-    throw new Error(err.error?.message ?? err.message ?? `${cfg.provider} HTTP ${res.status}`);
+    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status, model));
   }
 
   await consumeSseLines(res.body, (raw) => {

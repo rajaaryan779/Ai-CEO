@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { completeHumanTask } from "@/lib/agents/human";
+import { enqueue } from "@/lib/jobs/queue";
 import { guarded } from "@/lib/auth/guard";
 
 // A team member reports back on their task: { outcome: "done" | "blocked", note? }.
@@ -12,6 +13,7 @@ async function handlePost(request: Request, { params }: { params: Promise<{ id: 
   }
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const result = await completeHumanTask(id, outcome, note);
+  if (result.status === 200) await enqueue({ kind: "taskEnded", taskId: id });
   return NextResponse.json(result.body, { status: result.status });
 }
 

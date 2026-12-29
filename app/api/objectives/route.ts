@@ -4,22 +4,13 @@ import { getSupabase } from "@/lib/supabase/server";
 import { planForObjective } from "@/lib/agents/ceo";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { expireOverdueApprovals } from "@/lib/policy/approvals";
+import { parseObjectiveInput } from "@/lib/api/objective-input";
 import { guarded } from "@/lib/auth/guard";
 
 async function handlePost(request: Request) {
-  const body = await request.json();
-  const { text, target_metric, target_value, deadline } = body as {
-    text?: string;
-    target_metric?: string;
-    target_value?: number;
-    deadline?: string;
-  };
-  if (!text || !target_metric || target_value === undefined) {
-    return NextResponse.json(
-      { error: "text, target_metric and target_value are required" },
-      { status: 400 },
-    );
-  }
+  const input = parseObjectiveInput(await request.json().catch(() => null));
+  if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
+  const { text, target_metric, target_value, deadline } = input.value;
 
   const supabase = getSupabase();
   const { data: business } = await supabase

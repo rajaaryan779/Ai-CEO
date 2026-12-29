@@ -15,6 +15,8 @@
 | Medium | 29 vulnerable packages | 3 left, see below |
 
 ## Still open
+- `npm run dev` with no sign-in settings has no sign-in. It listens on this computer only, answers
+  only requests addressed to `localhost`, and refuses writes sent by other websites' pages.
 - `linkedom` (3 advisories): very deeply nested web pages can slow or crash text extraction. No fixed release.
 - The login limiter is per server instance; Supabase Auth's own limits are the real backstop.
 - Everyone who can sign in has full rights; there are no roles.

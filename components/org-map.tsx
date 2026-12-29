@@ -3,6 +3,7 @@ import { UserRound } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/server";
 import { DEPARTMENT_ROSTER, EXECUTIVE_ROSTER, workState, type RosterAgent, type WorkState } from "@/lib/agents/roster";
 import { agentColor } from "@/lib/agents/colors";
+import { LinkPending } from "@/components/link-pending";
 import { Badge } from "@/components/ui/badge";
 
 // The Overview hero: the company as a live map. The founder at the top, the CEO
@@ -26,7 +27,8 @@ function place(): Omit<Placed, "work" | "state">[] {
   const execAngles = [205, 335, 90];
   const inner = execs.map((a, i) => {
     const r = (execAngles[i] * Math.PI) / 180;
-    return { ...a, x: CEO.x + 165 * Math.cos(r), y: CEO.y + 95 * Math.sin(r) };
+    // Straight below, it must also clear the CEO's own label.
+    return { ...a, x: CEO.x + 165 * Math.cos(r), y: CEO.y + (execAngles[i] === 90 ? 195 : 95) * Math.sin(r) };
   });
   // Departments orbit the CEO, leaving a gap at the top for the founder.
   const start = -55;
@@ -68,7 +70,6 @@ export async function OrgMap({
     .in("status", ["running", "needs_approval", "queued"]);
   const open = data ?? [];
 
-  const ceoWork = workState(open, "ceo");
   const nodes: Placed[] = place().map((n) => {
     const work = workState(open, n.id);
     return { ...n, work, state: stateOf(work) };
@@ -146,8 +147,8 @@ export async function OrgMap({
           y={CEO.y}
           size={68}
           label="CEO"
-          sub={ceoWork.running ? "planning" : "orchestrating"}
-          state={stateOf(ceoWork)}
+          sub={open.length ? `${open.length} task${open.length === 1 ? "" : "s"} out` : "give it a goal"}
+          state={open.some((t) => t.status === "running") ? "running" : decisions ? "awaiting" : open.length ? "queued" : "idle"}
           delay="0.05s"
           agent={EXECUTIVE_ROSTER[0]}
         />
@@ -234,7 +235,9 @@ function Node({
       </span>
       <span className="flex flex-col items-center leading-tight">
         <span className="text-xs font-semibold whitespace-nowrap text-foreground">{label}</span>
-        <span className="org-sub text-[11px] whitespace-nowrap text-muted-foreground">{sub}</span>
+        <span className="org-sub text-[11px] whitespace-nowrap text-muted-foreground">
+          <LinkPending>{sub}</LinkPending>
+        </span>
       </span>
     </Link>
   );

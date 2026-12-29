@@ -5,6 +5,8 @@ import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { deleteLocalSecret, setLocalSecret } from "@/lib/agents/local-store";
+import { endpointUrlError } from "@/lib/marketing/endpoint-guard";
+import { formatServiceRoleError } from "@/lib/agents/supabase-error";
 import { guarded } from "@/lib/auth/guard";
 
 const SecretUpsertSchema = z.object({
@@ -36,8 +38,11 @@ async function handlePost(request: Request, context: { params: Promise<{ botId: 
 
   const api_key_masked = maskApiKey(parsed.data.api_key);
   const endpoint_url = parsed.data.endpoint_url?.trim() || null;
+  const ssrf = await endpointUrlError(endpoint_url);
+  if (ssrf) return NextResponse.json({ error: ssrf }, { status: 400 });
   const nowIso = new Date().toISOString();
   let storage: "supabase" | "local" = "supabase";
+  let warning: string | undefined;
 
   try {
     const svc = getServiceSupabase();
@@ -71,6 +76,7 @@ async function handlePost(request: Request, context: { params: Promise<{ botId: 
 
     if (error) {
       storage = "local";
+      warning = `Saved locally in .local-data instead. ${formatServiceRoleError(error.message, "Your bot API key is fine")}`;
       setLocalSecret(business.id, botId, {
         provider: parsed.data.provider,
         api_key_masked,
@@ -79,8 +85,9 @@ async function handlePost(request: Request, context: { params: Promise<{ botId: 
         updated_at: nowIso,
       });
     }
-  } catch {
+  } catch (err) {
     storage = "local";
+    warning = `Saved locally in .local-data instead. ${formatServiceRoleError(err instanceof Error ? err.message : String(err), "Your bot API key is fine")}`;
     setLocalSecret(business.id, botId, {
       provider: parsed.data.provider,
       api_key_masked,
@@ -102,6 +109,7 @@ async function handlePost(request: Request, context: { params: Promise<{ botId: 
     api_key_masked,
     endpoint_url,
     storage,
+    ...(warning ? { warning } : {}),
     discovery,
   });
 }

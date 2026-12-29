@@ -8,6 +8,8 @@
 
 ## Implementation Status (as of 2026-12-11)
 
+> **Update 2026-12-22:** the audit, page speed, AI readiness, Search Console, keyword map, rankings, AI citation, brief, internal link, schema, llms.txt and change-monitoring tools are built, and articles are scored and gated. [`docs/seo-bot.md`](../seo-bot.md) describes what runs today; the rest of this file is the original specification.
+
 This is a plan; only the basic SEO loop is built. The SEO / GEO / AEO Bot (`seo` in `lib/marketing/bots.ts`) has two default tools.
 
 **Built**

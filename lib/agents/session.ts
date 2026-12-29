@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getSupabase } from "@/lib/supabase/server";
+import { withoutOrphanUserTurns } from "@/lib/agents/chat-turns";
 import {
   createLocalSession,
   getLocalActiveSession,
@@ -100,9 +101,11 @@ export async function loadSessionTurns(
 ): Promise<ChatTurn[]> {
   const maxCarryoverMsgs = VERBATIM_CARRYOVER_TURNS * 2;
   const toTurns = (rows: Array<{ role: string; content: string }>): ChatTurn[] =>
-    rows
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
+    withoutOrphanUserTurns(
+      rows
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+    );
 
   if (usingLocal) {
     const current = getLocalSessionMessages(businessId, agentKey, session.id);
