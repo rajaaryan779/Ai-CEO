@@ -130,7 +130,7 @@ export const REGISTRY = {
         run: seoTools.check_content_quality,
       },
       create_content_brief: {
-        params: "{keyword} to read the top-ranking pages and build a brief: target length, shared topics, questions to answer, internal links. Run it before draft_seo_article, which picks it up",
+        params: "{keyword} to read the top-ranking pages and build a brief: target length, shared topics, questions to answer, internal links. Only for a task that asks for a brief: it does not write the article. If the task asks for an article, use draft_seo_article",
         run: seoTools.create_content_brief,
       },
       suggest_internal_links: {

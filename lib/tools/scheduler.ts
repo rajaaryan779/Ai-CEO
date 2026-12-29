@@ -92,7 +92,7 @@ export async function plan_content_calendar(params: Record<string, unknown>, may
   return {
     status: "ok",
     summary: `Planned ${pieces.length} pieces for the next ${days} days and queued a writing task for each. Run the ones you want; finished drafts then get their slots from schedule_content`,
-    data: { days, theme: theme || null, pieces, task_ids: (tasks ?? []).map((t) => t.id) },
+    data: { days, theme: theme || null, pieces, task_ids: (tasks ?? []).map((t) => t.id), handoff: false },
   };
 }
 
@@ -111,7 +111,8 @@ export async function schedule_content(params: Record<string, unknown>, maybeCtx
     summary:
       (scheduled.length ? `Scheduled ${scheduled.length} (${timeZone}): ${lines.join("; ")}` : "Nothing scheduled: no draft is ready and unscheduled") +
       (skipped.length ? `. Skipped ${skipped.length}: ${skipped.map((s) => `"${s.title}" ${s.reason}`).join("; ")}` : ""),
-    data: { scheduled, skipped, time_zone: timeZone },
+    // A booked post waits for its slot; "Send due posts for approval" sends it for approval then, not the next bot now.
+    data: { scheduled, skipped, time_zone: timeZone, handoff: false },
   };
 }
 
@@ -140,7 +141,7 @@ export async function review_calendar(params: Record<string, unknown>, maybeCtx?
       (overCap.length ? `, over the daily cap: ${overCap.join(", ")}` : "") +
       (empty.length ? `. Nothing booked on ${empty.join(", ")}` : ""),
     data: {
-      time_zone: timeZone, per_channel: perChannel, over_cap: overCap, empty_channels: empty,
+      handoff: false, time_zone: timeZone, per_channel: perChannel, over_cap: overCap, empty_channels: empty,
       overdue: overdue.map((i) => ({ content_id: i.id, title: i.title, scheduled_for: i.scheduled_for })),
       unscheduled: unscheduled.map((i) => ({ content_id: i.id, title: i.title, kind: i.kind, channel: i.channel })),
       needs_edit: needsEdit.map((i) => ({ content_id: i.id, title: i.title, reasons: i.gate?.reasons ?? [] })),

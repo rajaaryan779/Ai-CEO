@@ -47,7 +47,7 @@ export const FALLBACK_MODELS: Record<SecretProvider, DiscoveredModel[]> = {
   ],
   nvidia: [
     // NVIDIA retires models often; keep only ones checked to answer.
-    { id: "nvidia/nemotron-3-ultra-550b-a55b", label: "Nemotron 3 Ultra 550B" },
+    { id: "nvidia/nemotron-3.5-super-vl-120b-a12b", label: "Nemotron 3.5 Super 120B" },
   ],
   deepseek: [
     { id: "deepseek-chat", label: "DeepSeek Chat (V3)" },

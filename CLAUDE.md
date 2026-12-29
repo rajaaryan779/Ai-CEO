@@ -54,9 +54,12 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 - **Sign-in** needs `SESSION_SECRET` and `ALLOWED_EMAILS` in `.env.local`, plus an account with that email in Supabase Authentication. New pages call `requirePageSession()`; new route handlers are exported as `guarded(handler)`.
 - **`20261227000000_lock_down.sql`** stops the public database key from reading anything. Code from before the sign-in merge (branch `Sriram`) stops working once it is applied.
 - **Restarting the server** ends any agent work that is running; that task stays `running`.
-- **API-key calls count towards the $5 daily spend cap** at estimated prices (`lib/agents/pricing.ts`), even on a free key.
+- **API-key calls count towards the daily spend cap** (set in the app; $5 when unset) at estimated prices (`lib/agents/pricing.ts`), even on a free key.
 - **An agent's model**: its own saved key if it has one, otherwise the `claude` CLI login on this computer. Agent calls must go through `generateJsonForAgent` / `generateTextForAgent` with `resolveAgentModelConfig`; calling `claude-cli.ts` directly ignores the agent's key.
 - **Prompts and schemas** in `lib/agents/` must parse with Zod on both paths, provider API and CLI.
+- **NVIDIA retires models without notice**: an agent then fails with "does not offer the AI model". Pick another on its page with Test Key, and update the default in `llm-adapter.ts` and `model-discovery.ts`.
+- **An agent does one action per task.** Skill files and tool descriptions must not say "do X before Y", or it stops at X.
+- **Numbers in public text must be in an active claim** (`claims_library`). A blocked draft is edited on the Drafts page (`app/api/marketing/drafts/[id]`), which sends it back through the gate.
 - **"Failed to authenticate"** from agents means the CLI login expired: the user runs `claude` in a terminal and signs in.
 - **Migrations are applied by hand** in the Supabase SQL editor. Until then the feature falls back or fails with a message naming the migration.
 - **The database is live, hosted data.** `events` and `decisions` are append-only, so test rows there cannot be removed. It also holds old tasks from departments that no longer exist (Engineering, Legal and others); filter by `DEPARTMENT_IDS`.
@@ -67,7 +70,8 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 
 ## Status (2026-12-29, update when it changes)
 
-- The CEO loop works end to end with a real model: an SEO audit goal was planned, run, retried after a failure, reviewed and closed.
+- Tested end to end in the app with real models: a goal using Marketing and Sales (planned, run, corrected, closed as met), CEO chat, posts, carousels, articles, scheduling, approval, practice publishing, the sample Meta Ads report, the CFO review and pausing.
 - Keys saved: CEO, SEO Bot and Intelligence Bot (all NVIDIA). Sales, the executives and the other Marketing bots still need a key or the CLI login.
 - No KPI data and no outside tools (MCP) are connected yet.
-- Not tried yet with a real model: a goal that uses both Marketing and Sales, a goal with a target number, and CEO chat.
+- Not tried yet: a goal with a target number, sending a newsletter, and publishing to a real WordPress site, custom website, LinkedIn or Meta account.
+- The company profile is still nearly empty (the name is "My Business"), and agents copy that name into what they write.

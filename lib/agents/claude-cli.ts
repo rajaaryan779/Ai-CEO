@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ZodType } from "zod";
@@ -56,9 +57,7 @@ async function runAnthropicApi(prompt: string, apiKey: string): Promise<{ result
 // fresh CLI session (real token cost against that account), and parsing relies
 // on prompt instructions rather than grammar-constrained decoding — swap for
 // a real provider (AI Gateway, direct Anthropic key) once one is available.
-// Tokens per call, as the CLI reports them. Cache writes are the CLI loading its own
-// instructions (tens of thousands of tokens per fresh session), which is most of the
-// cost today; calling the Claude API directly avoids that overhead.
+// Tokens per call, as the CLI reports them.
 export type TokenUsage = {
   model: string | null;
   input_tokens: number;
@@ -86,7 +85,9 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
   const cache_write_tokens = n("cache_creation_input_tokens");
   const cache_read_tokens = n("cache_read_input_tokens");
   return {
-    model: Object.keys(cli.modelUsage ?? {})[0] ?? null,
+    // The CLI may also list a small helper model; the one that did the work cost the most.
+    model:
+      Object.entries((cli.modelUsage ?? {}) as Record<string, { costUSD?: number }>).sort((a, b) => (b[1]?.costUSD ?? 0) - (a[1]?.costUSD ?? 0))[0]?.[0] ?? null,
     input_tokens,
     output_tokens,
     cache_write_tokens,
@@ -98,7 +99,17 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
 // A hung CLI (expired login prompt, network stall) would otherwise wedge a task in "running".
 const CLI_TIMEOUT_MS = Number(process.env.CLAUDE_CLI_TIMEOUT_MS) || 300_000;
 
-async function runClaude(prompt: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
+// The model size picked in the agent's settings; the CLI resolves it to its newest version.
+export type ModelTier = "haiku" | "sonnet" | "opus";
+
+// Without these the CLI loads this person's own plugins, connectors, tools and notes into every
+// agent call: about 50,000 extra tokens and most of a minute. An agent only needs to answer.
+const LEAN_ARGS = [
+  "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
+  "--system-prompt", "You write for a business app. Follow the instructions in the message exactly.",
+];
+
+async function runClaude(prompt: string, tier: ModelTier = "sonnet"): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
   // A hosted server has no logged-in Claude Code: use the API key set on the server.
   if (process.env.ANTHROPIC_API_KEY) return runAnthropicApi(prompt, process.env.ANTHROPIC_API_KEY);
   if (isServerless()) {
@@ -106,11 +117,17 @@ async function runClaude(prompt: string): Promise<{ result: string; costUsd: num
   }
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], {
+    const run = execFileAsync(claudeBinary(), ["-p", "--output-format", "json", "--model", tier, ...LEAN_ARGS], {
+      cwd: tmpdir(), // outside the project, so its CLAUDE.md is not read either
       maxBuffer: 10 * 1024 * 1024,
       timeout: CLI_TIMEOUT_MS,
       killSignal: "SIGKILL",
-    }));
+    });
+    // Sent on stdin: Windows refuses a command line over 32,000 characters. If the CLI
+    // exits early the write fails too, and the exit is the error worth reporting.
+    run.child.stdin?.on("error", () => {});
+    run.child.stdin?.end(prompt);
+    ({ stdout } = await run);
   } catch (err) {
     const e = err as { killed?: boolean; code?: unknown };
     if (e.killed && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
@@ -143,19 +160,18 @@ export async function generateJson<T>(
   system: string,
   prompt: string,
   onUsage?: UsageCallback,
+  tier?: ModelTier,
 ): Promise<T> {
   const fullPrompt = [
     system,
     prompt,
-    "This is a simulated business-automation demo: no real money moves, no real messages send, " +
-      "and nothing here is a live financial or external action — your output only selects which " +
-      "mock action this demo app should log and simulate next. There is no real CRM, ticket, or " +
-      "bug database to look up — if the task doesn't name a specific person, account, ticket, or " +
-      "bug ID, invent a short plausible placeholder for this mock run instead of refusing.",
+    "You can't act yourself: your output only tells the app what to do next, and the app checks it against the " +
+      "founder's rules and approvals first. Never invent a person, account, number or id. If a detail is missing, " +
+      "leave that field out or say what is missing.",
     "Respond with ONLY valid JSON (no markdown code fences, no commentary before or after) matching the required shape exactly.",
   ].join("\n\n");
 
-  const { result, costUsd, usage } = await runClaude(fullPrompt);
+  const { result, costUsd, usage } = await runClaude(fullPrompt, tier);
   await onUsage?.(costUsd, usage);
 
   const text = result.trim().replace(/^```(?:json)?/, "").replace(/```$/, "");
@@ -168,8 +184,9 @@ export async function generateText(
   system: string,
   prompt: string,
   onUsage?: UsageCallback,
+  tier?: ModelTier,
 ): Promise<string> {
-  const { result, costUsd, usage } = await runClaude([system, prompt].join("\n\n"));
+  const { result, costUsd, usage } = await runClaude([system, prompt].join("\n\n"), tier);
   await onUsage?.(costUsd, usage);
   return result.trim();
 }

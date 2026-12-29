@@ -48,7 +48,7 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<SecretProvider, string> = {
   openai: "gpt-4o-mini",
   openrouter: "openai/gpt-4o-mini",
   gemini: "gemini-2.5-flash",
-  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
+  nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   deepseek: "deepseek-chat",
   custom: "",
 };
@@ -248,7 +248,7 @@ export async function generateTextForAgent(
     }
   }
   try {
-    return await cliGenerateText(system, prompt, onUsage);
+    return await cliGenerateText(system, prompt, onUsage, cfg?.modelTier);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/ENOENT/i.test(msg)) {
@@ -486,5 +486,5 @@ export async function generateJsonForAgent<T>(
     const cleaned = res.text.trim().replace(/^```(?:json)?/, "").replace(/```$/, "").trim();
     return schema.parse(JSON.parse(cleaned));
   }
-  return cliGenerateJson(schema, system, prompt, onUsage);
+  return cliGenerateJson(schema, system, prompt, onUsage, cfg?.modelTier);
 }

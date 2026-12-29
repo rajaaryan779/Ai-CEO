@@ -113,8 +113,8 @@ export function AgentChatWorkspace({
   }
 
   return (
-    <div className={`flex ${heightClass} min-h-[520px] overflow-hidden rounded-xl border border-border bg-card`}>
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-background/40">
+    <div className={`flex flex-col md:flex-row ${heightClass} min-h-[520px] overflow-hidden rounded-xl border border-border bg-card`}>
+      <aside className="flex max-h-44 w-full shrink-0 flex-col border-b md:max-h-none md:w-64 md:border-r md:border-b-0 border-border bg-background/40">
         <div className="flex items-center justify-between gap-2 border-b border-border p-3">
           <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <History className="size-3.5" />
@@ -171,7 +171,7 @@ export function AgentChatWorkspace({
         )}
       </aside>
 
-      <section className="flex min-w-0 flex-1 flex-col p-3">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col p-3">
         <AgentChatPanel
           key={`${viewingActive ? "active" : selected}-${panelKey}`}
           variant="full"
