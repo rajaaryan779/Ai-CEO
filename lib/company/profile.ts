@@ -75,7 +75,7 @@ export function parseProfile(input: unknown): { ok: true; profile: Profile } | {
       ok: false,
       error: parsed.error.issues
         .slice(0, 5)
-        .map((i) => `${PROFILE_FIELDS.find((f) => f.key === i.path[0])?.label ?? String(i.path[0])}: ${i.message}`)
+        .map((i) => `${PROFILE_FIELDS.find((f) => f.key === i.path[0])?.label ?? String(i.path[0]).replace("_", " ")}: ${i.message}`)
         .join("; "),
     };
   }

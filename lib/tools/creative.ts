@@ -87,7 +87,7 @@ const gateFor = (tool: string, problems: string[]) =>
   problems.length ? { gate: { tool, passed: false, decision: "needs_edit", reasons: problems } } : {};
 const note = (problems: string[]) => (problems.length ? `. Needs your edit first: ${problems.join("; ")}` : "");
 
-const Openings = z.array(z.string().max(200)).max(5).default([]);
+const Openings = z.array(z.string()).default([]);
 const OPENINGS_ASK =
   `Give three different first lines (for example a concrete problem, a plain claim, a real question), each under 140 characters ` +
   `and each reading naturally before the same rest of the text.`;

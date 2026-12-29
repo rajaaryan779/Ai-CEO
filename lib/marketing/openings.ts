@@ -6,7 +6,7 @@ const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
 // The model returns openings and the rest of the post apart. If it repeated an
 // opening at the top of the rest anyway, the copy is dropped.
 export function cleanOpenings(openings: string[], rest: string) {
-  const unique = [...new Set(openings.map(tidy).filter(Boolean))].slice(0, 3);
+  const unique = [...new Set(openings.map(tidy).filter((o) => o && o.length <= 200))].slice(0, 3);
   let body = rest.trim();
   for (const o of unique) if (body.startsWith(o)) body = body.slice(o.length).trim();
   return { openings: unique, rest: body };
