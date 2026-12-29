@@ -1,6 +1,6 @@
 // Pure logic for the Intelligence Bot's scheduled monitoring run
 // (workflows/intelligence.ts): what to check, how to summarise it, and whether
-// a daily loop is still the current one. No I/O here; see monitoring.check.mjs.
+// the daily run is due. No I/O here; see monitoring.check.mjs.
 
 export const MONITOR_STATE_EVENT = "intelligence_monitor";
 export const MONITOR_INTERVAL = "24h";
@@ -11,8 +11,6 @@ export type MonitorCall = { tool: MonitorTool; params: Record<string, unknown> }
 // problems: data the check could not get (unreachable sites, unread sitemap files,
 // source errors); a check with problems ran but is not counted as ok.
 export type MonitorOutcome = { tool: MonitorTool; subject: string; ok: boolean; summary: string; problems?: number };
-// Latest intelligence_monitor event payload; the loop whose loop_id it names is the only live one.
-export type MonitorState = { enabled?: boolean; loop_id?: string | null } | null | undefined;
 
 const PLACEHOLDER_NAMES = new Set([
   "", "business", "my business", "your business", "new business", "company", "my company", "your company",
@@ -70,8 +68,4 @@ export function summarizeRun(outcomes: MonitorOutcome[]): string {
   const partial = outcomes.filter((o) => o.ok && o.problems).length;
   const lines = outcomes.map((o) => `${status(o)}${o.tool} (${o.subject}): ${o.summary}`);
   return `Monitoring: ${ok}/${outcomes.length} checks ok${partial ? `, ${partial} partial` : ""}. ${lines.join(" | ")}`.slice(0, 2000);
-}
-
-export function isCurrentLoop(state: MonitorState, loopId: string): boolean {
-  return state?.enabled === true && state.loop_id === loopId;
 }

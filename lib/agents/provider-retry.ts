@@ -1,6 +1,7 @@
+import { guardedFetch } from "../net/outbound.ts";
+
 // Providers answer 429/502/503/504 when briefly overloaded. Wait and try again instead of
 // failing the whole task; any other answer goes straight back to the caller.
-import { guardedFetch } from "../net/outbound.ts";
 
 const BUSY = new Set([429, 502, 503, 504]);
 export const RETRY_WAITS_MS = [5_000, 15_000, 40_000];

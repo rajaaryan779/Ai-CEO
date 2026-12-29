@@ -62,7 +62,7 @@ export const REGISTRY = {
         run: schedulerTools.plan_content_calendar,
       },
       schedule_content: {
-        params: "{content_id?, start_date? (YYYY-MM-DD), campaign?, max? (1-25)} to give saved drafts the next free slots within each channel's daily cap, with tracking links; leave content_id out for all unscheduled drafts, never guess an id",
+        params: "{content_ids?: string[], start_date? (YYYY-MM-DD), campaign?, max? (1-25)} to give saved drafts the next free slots within each channel's daily cap, with tracking links; when the task names drafts, give exactly those ids; leave content_ids out only to book every unscheduled draft, never guess an id",
         run: schedulerTools.schedule_content,
       },
       review_calendar: {
@@ -130,7 +130,7 @@ export const REGISTRY = {
         run: seoTools.check_content_quality,
       },
       create_content_brief: {
-        params: "{keyword} to read the top-ranking pages and build a brief: target length, shared topics, questions to answer, internal links. Run it before draft_seo_article, which picks it up",
+        params: "{keyword} to read the top-ranking pages and build a brief: target length, shared topics, questions to answer, internal links. Only for a task that asks for a brief: it does not write the article. If the task asks for an article, use draft_seo_article",
         run: seoTools.create_content_brief,
       },
       suggest_internal_links: {

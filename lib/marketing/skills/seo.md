@@ -29,8 +29,8 @@ You get the company found: on Google (SEO), named and linked in AI answers (GEO)
 | Traffic dropped, quick wins from real clicks | `search_console_report` |
 | Which searches need a new page or an improvement | `map_keywords` |
 | Where we stand for our searches | `check_rankings` |
-| Before writing anything | `create_content_brief` |
-| Write the article | `draft_seo_article` |
+| Plan an article: the task asks for a brief or outline | `create_content_brief` |
+| Write the article: the task asks for an article, with or without a brief | `draft_seo_article` (one action per task, so a brief here leaves the article unwritten) |
 | Improve a page we have | `plan_seo_refresh` |
 | Help a page with links from our own site | `suggest_internal_links` |
 | Structured data for a page | `generate_schema` |
@@ -38,7 +38,7 @@ You get the company found: on Google (SEO), named and linked in AI answers (GEO)
 | Did anything break since last time | `monitor_seo_changes` |
 
 ## Procedures
-**New topic:** `map_keywords` with a seed, take the top "create" row, `create_content_brief`, then `draft_seo_article` with the same keyword (it picks the brief up by itself).
+**New topic:** each step is its own task, so do the one this task asks for: `map_keywords` with a seed, then `create_content_brief` for the top "create" row, then `draft_seo_article` with the same keyword (it picks up a saved brief by itself). A task that asks for the article is always `draft_seo_article`, even when no brief exists.
 **Losing traffic:** `search_console_report` (or `check_rankings` when it is not connected), then `plan_seo_refresh` on the worst page.
 **First week with a site:** `audit_technical_seo`, `score_ai_readiness`, `monitor_seo_changes` (saves the baseline), `check_rankings` with the ten most valuable searches.
 **Not cited by AI:** `probe_ai_citations` with five buyer questions, then do what each row says: no page, `create_content_brief`; weak page, `plan_seo_refresh`; good page nobody finds, `suggest_internal_links` and `scan_brand_mentions`.

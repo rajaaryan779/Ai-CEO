@@ -173,7 +173,7 @@ async function closeLoop(taskId: string) {
   await startRound(objectiveId, await ceoReviewStep(objectiveId));
 }
 
-// After a task ended outside a workflow: a person marked it done, or the founder rejected it.
+// After a task ended outside a run: a person marked it done, the founder rejected it, or its approval expired.
 export async function taskEndedWorkflow(taskId: string) {
   await closeLoop(taskId);
 }

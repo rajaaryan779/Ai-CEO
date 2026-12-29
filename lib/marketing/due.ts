@@ -87,7 +87,7 @@ export async function queueDuePosts(businessId: string, { auto = false }: { auto
         objective_id: objectiveId, agent: "marketing", bot_id: "publisher", status: "running",
         description: `Publish the scheduled ${item.kind} "${item.title}" on ${item.channel} [bot:publisher]`,
       })
-      .select("id, agent, description, predicted_effect, bot_id, objective_id")
+      .select("id, objective_id, agent, description, predicted_effect, bot_id, priority")
       .single();
     if (error || !task) {
       await supabase.from("content_items").update({ status: item.status }).eq("id", item.id);

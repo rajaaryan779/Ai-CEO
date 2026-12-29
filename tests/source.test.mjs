@@ -35,7 +35,7 @@ test("no env file is committed", () => {
   assert.deepEqual(env.filter((f) => f !== ".env.example"), []);
 });
 test(".env.example carries names only", () => {
-  for (const line of read(".env.example").split("\n")) if (/^[A-Z_]+=/.test(line)) assert.match(line, /^[A-Z_]+=$/);
+  for (const line of read(".env.example").split(/\r?\n/)) if (/^[A-Z_]+=/.test(line)) assert.match(line, /^[A-Z_]+=$/);
 });
 test("the Vercel-only workflow package is gone", () => {
   assert.ok(!JSON.parse(read("package.json")).dependencies.workflow);

@@ -16,7 +16,6 @@ import {
 } from "@/lib/marketing/connector-schemas";
 import { guarded } from "@/lib/auth/guard";
 import { guardedFetch } from "@/lib/net/outbound";
-import { movesSavedSecret } from "@/lib/marketing/saved-secret-target";
 
 const TestConnectionSchema = z.object({
   platform: z.string().trim().min(1).max(60),

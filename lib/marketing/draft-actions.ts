@@ -10,9 +10,10 @@ import { checkDraftText } from "@/lib/tools/creative";
 export type ActionResult = { ok: true; problems: string[] } | { ok: false; status: number; error: string };
 const refuse = (status: number, error: string): ActionResult => ({ ok: false, status, error });
 
-// Articles are HTML with their own SEO fields, so they are not edited as plain text.
-const EDITABLE_KINDS = new Set(["social", "newsletter", "press", "community_reply"]);
-const EDITABLE_STATUSES = new Set(["draft", "approved", "blocked", "rejected"]);
+// An approved or published post is not edited: what was approved is what goes out.
+const EDITABLE_STATUSES = new Set(["draft", "blocked", "rejected"]);
+// The writer's checks and lessons are for short plain text; articles (HTML) are checked at the publish gate.
+const CHECKED_KINDS = new Set(["social", "newsletter", "press", "community_reply"]);
 
 // An approval someone has not answered yet must not have its text or state changed under it.
 async function awaitingAnswer(contentId: string) {
@@ -32,14 +33,14 @@ async function draftFor(businessId: string, id: string) {
   return data;
 }
 
-export async function editDraft(businessId: string, id: string, change: { body?: string; opening?: string }): Promise<ActionResult> {
+export async function editDraft(businessId: string, id: string, change: { title?: string; body?: string; opening?: string }): Promise<ActionResult> {
   const item = await draftFor(businessId, id);
   if (!item) return refuse(404, "draft not found");
-  if (!EDITABLE_KINDS.has(item.kind)) return refuse(400, `a ${item.kind} can't be edited here`);
   if (!EDITABLE_STATUSES.has(item.status) || (await awaitingAnswer(id))) {
-    return refuse(409, item.status === "published" ? "it is already published" : "answer the waiting approval first");
+    return refuse(409, "This draft is waiting for approval or already published, so it can't be edited.");
   }
 
+  const title = change.title?.trim() || item.title;
   let body = change.body?.trim() ?? "";
   if (change.opening !== undefined) {
     const openings = (await loadOpenings(businessId)).get(id) ?? [];
@@ -47,12 +48,16 @@ export async function editDraft(businessId: string, id: string, change: { body?:
     body = swapOpening(item.body, openings, change.opening);
   }
   if (!body) return refuse(400, "the text is empty");
-  if (body === item.body) return { ok: true, problems: [] };
+  if (body === item.body && title === item.title) return { ok: true, problems: [] };
 
-  const problems = await checkDraftText(businessId, item.kind === "social" ? body : `${item.title}\n${body}`, item.channel ?? undefined);
+  const checked = CHECKED_KINDS.has(item.kind);
+  const problems = checked
+    ? await checkDraftText(businessId, item.kind === "social" ? body : `${title}\n${body}`, item.channel ?? undefined)
+    : [];
   const { data: saved, error } = await getSupabase()
     .from("content_items")
     .update({
+      title,
       body,
       // New words need a new approval, and any expert's sign-off was for the old ones.
       status: "draft",
@@ -63,7 +68,7 @@ export async function editDraft(businessId: string, id: string, change: { body?:
     .select("id");
   if (error) return refuse(500, error.message);
   if (!saved?.length) return refuse(409, "it changed while you were editing; reload and try again");
-  await recordEdit(businessId, { content_id: id, channel: item.channel, before: item.body, after: body });
+  if (checked && body !== item.body) await recordEdit(businessId, { content_id: id, channel: item.channel, before: item.body, after: body });
   return { ok: true, problems };
 }
 

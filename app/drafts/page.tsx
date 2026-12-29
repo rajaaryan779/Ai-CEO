@@ -4,6 +4,7 @@ import { htmlToText } from "@/lib/marketing/seo";
 import { splitSlides } from "@/lib/marketing/creative";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { DraftEditor } from "@/components/draft-editor";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { requirePageSession } from "@/lib/auth/page";
@@ -53,7 +54,7 @@ export default async function DraftsPage() {
         <header className="flex flex-col gap-1">
           <h1 className="text-3xl font-bold">Drafts</h1>
           <p className="text-sm text-muted-foreground">
-            What the agents have written. Nothing here has been published or sent. Check every claim against what the company has actually published.
+            What the agents have written. Each badge shows its state; nothing goes out without your approval. Check every claim against what the company has actually published.
           </p>
         </header>
 
@@ -104,12 +105,15 @@ export default async function DraftsPage() {
                 </div>
               )}
               <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed">{htmlToText(d.body)}</pre>
+              {["draft", "blocked", "rejected"].includes(d.status) && (
+                <DraftEditor id={d.id} title={d.title} body={d.body} isHtml={d.kind === "article"} />
+              )}
               <DraftActions
                 key={d.body}
                 id={d.id}
                 body={d.body}
                 openings={openings.get(d.id) ?? []}
-                editable={["social", "newsletter", "press", "community_reply"].includes(d.kind) && ["draft", "approved", "blocked", "rejected"].includes(d.status)}
+                canPick={["draft", "blocked", "rejected"].includes(d.status)}
                 measurable={["social", "newsletter", "article"].includes(d.kind) && ["draft", "approved", "published"].includes(d.status)}
                 published={d.status === "published"}
               />

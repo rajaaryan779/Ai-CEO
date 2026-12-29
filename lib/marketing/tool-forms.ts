@@ -4,12 +4,13 @@
 export type ToolField = {
   name: string;
   label: string;
-  // list: one per line; sites: one URL per line, sent as [{url}]; kpis: "name | metric | type | target" per line.
-  type: "text" | "url" | "number" | "list" | "sites" | "kpis" | "select" | "checkbox";
+  // draft: pick one of the saved drafts in `drafts`. list: one per line; sites: one URL per line, sent as [{url}]; kpis: "name | metric | type | target" per line.
+  type: "text" | "url" | "number" | "list" | "sites" | "kpis" | "select" | "checkbox" | "draft";
   required?: boolean;
   placeholder?: string;
   hint?: string;
   options?: Array<{ value: string; label: string }>;
+  drafts?: { kinds: string[]; statuses: string[]; unscheduled?: true };
 };
 export type ToolForm = {
   label: string;
@@ -17,13 +18,18 @@ export type ToolForm = {
   group: string;
   fields: ToolField[];
   // What must be set up first, shown before the founder runs it.
-  needs?: "model" | "search_console" | "google_key";
+  needs?: "model" | "search_console" | "google_key" | "article_site" | "linkedin" | "email" | "community" | "meta_ads";
   minutes?: string;
 };
 
 const url = (label: string, extra: Partial<ToolField> = {}): ToolField => ({ name: "url", label, type: "url", placeholder: "https://…", ...extra });
 const domain = (label = "Website", hint = "Leave empty for the company website"): ToolField => ({ name: "domain", label, type: "text", placeholder: "example.com", hint });
 const fileFormat: ToolField = { name: "format", label: "Save as", type: "select", options: [{ value: "", label: "Markdown" }, { value: "word", label: "Word" }, { value: "html", label: "HTML" }, { value: "json", label: "JSON data" }] };
+const platform = (values: string[]): ToolField => ({ name: "platform", label: "Channel", type: "select", options: values.map((v) => ({ value: v.toLowerCase(), label: v })) });
+const topic: ToolField = { name: "topic", label: "Topic", type: "text", required: true };
+const angle: ToolField = { name: "angle", label: "The one point to make", type: "text" };
+// "approved" is here because a practice run leaves a draft approved, to send again once connected.
+const toPublish = (kind: string, label: string): ToolField => ({ name: "content_id", label, type: "draft", required: true, drafts: { kinds: [kind], statuses: ["draft", "approved"] }, hint: "It waits for your approval on the Overview page before anything goes out" });
 const days = (d: number): ToolField => ({ name: "days", label: "Days back", type: "number", placeholder: String(d) });
 
 export const TOOL_FORMS: Record<string, ToolForm> = {
@@ -63,6 +69,29 @@ export const TOOL_FORMS: Record<string, ToolForm> = {
   synthesize_market_gaps: { label: "Rank market gaps", what: "Turns saved research into unmet needs, scored.", group: "Strategy", needs: "model", minutes: "about 1 min", fields: [] },
   propose_messaging_house: { label: "Propose messaging", what: "Positioning and sourced claims for your approval.", group: "Strategy", needs: "model", minutes: "about 1 min", fields: [] },
   define_kpi_tree: { label: "Define KPI tree", what: "Saves the numbers marketing is steered by.", group: "Strategy", fields: [{ name: "nodes", label: "KPIs", type: "kpis", required: true, placeholder: "Qualified leads | leads_month | north_star | 40", hint: "One per line: name | metric | type | target. Types: north_star, breadth, depth, frequency, quality" }] },
+
+  // ---------- Content & Creative Bot ----------
+  draft_social_post: { label: "Write a post", what: "One post for one channel, from company facts and approved claims.", group: "Social", needs: "model", minutes: "under 1 min", fields: [platform(["LinkedIn", "X", "Instagram", "Facebook"]), topic, angle, { name: "link", label: "Link to end with", type: "url" }] },
+  draft_carousel: { label: "Make a carousel", what: "A swipeable post with a slide image for each point.", group: "Social", needs: "model", minutes: "under 1 min", fields: [platform(["LinkedIn", "Instagram"]), { name: "slides", label: "Slides (4 to 10)", type: "number", placeholder: "6" }, topic, angle] },
+  repurpose_content: { label: "Turn an article into posts", what: "Takes the most useful idea from a saved article or newsletter and writes one post per channel.", group: "Social", needs: "model", minutes: "1 to 2 min", fields: [{ name: "content_id", label: "Article or newsletter", type: "draft", drafts: { kinds: ["article", "newsletter"], statuses: ["draft", "in_review", "approved", "published"] }, hint: "Leave empty for the newest one" }, { name: "platforms", label: "Channels", type: "list", placeholder: "linkedin", hint: "One per line. Leave empty for LinkedIn and X" }] },
+  draft_newsletter: { label: "Write a newsletter", what: "One email with a subject line and one useful idea.", group: "Longer pieces", needs: "model", minutes: "under 1 min", fields: [topic, { name: "audience", label: "Readers", type: "text", placeholder: "all subscribers" }] },
+  draft_press_release: { label: "Write a press release", what: "Uses only the facts you give and never invents a quote.", group: "Longer pieces", needs: "model", minutes: "under 1 min", fields: [{ name: "headline", label: "Headline", type: "text", required: true }, { name: "details", label: "Facts for this announcement", type: "text" }] },
+  draft_community_reply: { label: "Answer a question", what: "A short, honest reply to a question someone asked in public.", group: "Longer pieces", needs: "model", minutes: "under 1 min", fields: [{ name: "question", label: "The question", type: "text", required: true }, { name: "thread", label: "Where it was asked", type: "text", placeholder: "general" }] },
+
+  // ---------- Planner & Scheduler Bot ----------
+  plan_content_calendar: { label: "Plan the calendar", what: "Picks topics for the coming days and queues a writing task for each. Nothing is written until you run them.", group: "Plan", needs: "model", minutes: "about 1 min", fields: [{ name: "theme", label: "Theme", type: "text" }, { name: "days", label: "Days to plan (7 to 30)", type: "number", placeholder: "14" }, { name: "posts_per_week", label: "Pieces a week (1 to 10)", type: "number", placeholder: "3" }, { name: "channels", label: "Channels", type: "list", placeholder: "linkedin", hint: "One per line. Leave empty for LinkedIn, blog and newsletter" }] },
+  schedule_content: { label: "Give drafts a slot", what: "Puts drafts in the next free slots within each channel's daily limit. It never publishes.", group: "Schedule", minutes: "a few seconds", fields: [{ name: "content_id", label: "Draft", type: "draft", drafts: { kinds: ["social", "newsletter", "article"], statuses: ["draft"], unscheduled: true }, hint: "Leave empty for every draft without a slot" }, { name: "start_date", label: "First day", type: "text", placeholder: "2027-01-15" }, { name: "campaign", label: "Campaign name for tracking links", type: "text" }] },
+  review_calendar: { label: "Review the calendar", what: "What is booked, overdue, over the limit or missing on each channel.", group: "Schedule", minutes: "a few seconds", fields: [{ name: "days", label: "Days ahead (7 to 60)", type: "number", placeholder: "14" }] },
+
+  // ---------- Social & CMS Publisher ----------
+  publish_article: { label: "Publish an article", what: "Sends an article to your WordPress or custom website after you approve it.", group: "Website", needs: "article_site", minutes: "under 1 min", fields: [toPublish("article", "Article")] },
+  check_sent_articles: { label: "Check sent articles", what: "Whether articles sent to the website as drafts are live yet. Changes nothing there.", group: "Website", needs: "article_site", minutes: "under 1 min", fields: [] },
+  publish_social_post: { label: "Publish a post", what: "Posts to LinkedIn after you approve it.", group: "Social and email", needs: "linkedin", minutes: "under 1 min", fields: [toPublish("social", "Post")] },
+  send_newsletter: { label: "Send a newsletter", what: "Emails subscribers who agreed to it, after you approve it.", group: "Social and email", needs: "email", minutes: "under 1 min", fields: [toPublish("newsletter", "Newsletter")] },
+  reply_in_community: { label: "Post a community reply", what: "Posts a saved reply after you approve it.", group: "Social and email", needs: "community", minutes: "under 1 min", fields: [toPublish("community_reply", "Reply")] },
+
+  // ---------- Meta Ads & Analytics Bot ----------
+  report_meta_ads: { label: "Weekly ads report", what: "The last 7 full days of Facebook and Instagram ads against the 7 before, with tired ads marked. Read-only.", group: "Ads", needs: "meta_ads", minutes: "about 1 min", fields: [] },
 };
 
 // Form values to tool parameters. Empty fields are left out so each tool's own default applies.

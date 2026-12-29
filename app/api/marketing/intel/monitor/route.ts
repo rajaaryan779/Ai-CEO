@@ -21,7 +21,7 @@ async function latestEvent(businessId: string, type: string) {
   return data;
 }
 
-async function setState(businessId: string, payload: { enabled: boolean; loop_id: string | null }) {
+async function setState(businessId: string, payload: { enabled: boolean }) {
   const { error } = await getSupabase()
     .from("events")
     .insert({ business_id: businessId, agent: "marketing", type: MONITOR_STATE_EVENT, payload });
@@ -52,14 +52,14 @@ async function handlePost(request: Request) {
       return NextResponse.json({ started: true });
     }
     if (body.action === "enable") {
-      await setState(business.id, { enabled: true, loop_id: crypto.randomUUID() });
+      await setState(business.id, { enabled: true });
       // The first check runs now; lib/jobs/sweep.ts starts each daily one after it.
       await claimScheduledRun(business.id);
       await enqueue({ kind: "monitor", businessId: business.id, trigger: "scheduled" });
       return NextResponse.json({ enabled: true });
     }
     if (body.action === "disable") {
-      await setState(business.id, { enabled: false, loop_id: null });
+      await setState(business.id, { enabled: false });
       return NextResponse.json({ enabled: false });
     }
   } catch (err) {
@@ -72,7 +72,7 @@ async function handleDelete() {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
   try {
-    await setState(business.id, { enabled: false, loop_id: null });
+    await setState(business.id, { enabled: false });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
   }

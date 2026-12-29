@@ -151,7 +151,7 @@ test("if the record of past asks can't be read, nothing is asked", async () => {
 });
 
 test("an edit goes back to draft, drops the old sign-off and is remembered", async () => {
-  Object.assign(item(), { status: "approved", reviewed_by: "expert", scheduled_for: null });
+  Object.assign(item(), { status: "blocked", reviewed_by: "expert", scheduled_for: null });
   assert.deepEqual(await editDraft("b1", "c1", { body: "My words, 999." }), { ok: true, problems: ["numbers not found"] });
   assert.equal(item().status, "draft");
   assert.equal(item().reviewed_by, null);
@@ -163,12 +163,23 @@ test("a post waiting for approval can't be edited or marked as posted", async ()
   await timer();
   assert.equal((await editDraft("b1", "c1", { body: "Changed." })).status, 409);
   assert.equal((await saveResult("b1", "c1", { posted_at: ago(1000), interactions: 1 })).status, 409);
-  // A bot that always asks can leave the post "approved" while the question is still open.
-  item().status = "approved";
+  // The question can still be open while the post reads "draft".
+  item().status = "draft";
   db.events.push({ type: "tool_chosen", task_id: db.tasks[0].id, payload: { params: { content_id: "c1" } } });
   db.tasks[0].status = "needs_approval";
   assert.equal((await editDraft("b1", "c1", { body: "Changed." })).status, 409);
   assert.equal(item().body, "Words.");
+});
+
+test("approved and published posts are not edited, and a new title alone is saved", async () => {
+  for (const status of ["approved", "published"]) {
+    item().status = status;
+    assert.equal((await editDraft("b1", "c1", { body: "Changed." })).status, 409);
+  }
+  item().status = "draft";
+  assert.equal((await editDraft("b1", "c1", { title: "New title", body: "Words." })).ok, true);
+  assert.equal(item().title, "New title");
+  assert.equal(db.events.length, 0);
 });
 
 test("only an offered opening line can be picked", async () => {

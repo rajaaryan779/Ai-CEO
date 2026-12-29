@@ -7,6 +7,7 @@
 import { getSupabase } from "@/lib/supabase/server";
 import type { ToolCtx } from "@/lib/agents/registry";
 import { companyBrief, parseProfile } from "@/lib/company/profile";
+import { validateClaims, type ClaimRecord } from "@/lib/marketing/claims";
 import { generateTextForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { articleOutcome, resolveSite, sentPostFrom } from "@/lib/connectors/article-site";
 import { SiteError, type SendResult } from "@/lib/connectors/article-types";
@@ -134,6 +135,9 @@ export async function draft_seo_article(params: Record<string, unknown>, ctx?: T
   // A brief saved by create_content_brief in the last 30 days sets the length, topics and links.
   const saved = await lastSnapshot(ctx.businessId, "seo_brief", keyword.toLowerCase()).catch(() => null);
   const outline = saved && Date.now() - Date.parse(saved.captured_at) < 30 * 86_400_000 ? (saved.data as unknown as Brief & { internal_links?: string[]; existing_page?: string | null }) : null;
+  // The publish gate accepts only numbers from approved claims, once any claim is saved.
+  const { data: claimRows } = await getSupabase().from("claims_library").select("claim_text, metric_value, status, expires_at").eq("business_id", ctx.businessId);
+  const claims = (claimRows ?? []) as ClaimRecord[];
   const target = Math.min(2000, Math.max(1000, outline?.target_words ?? 1200));
 
   const system =
@@ -157,6 +161,9 @@ export async function draft_seo_article(params: Record<string, unknown>, ctx?: T
         `Questions to answer: ${outline.questions.join("; ") || "none"}\nOur pages to link to: ${(outline.internal_links ?? []).join(", ") || "none listed"}\n</brief>\n`
       : "") +
     `\n<company>\n${brief}\n</company>\n\n<documents>\n${knowledge || "none"}\n</documents>\n\n` +
+    (claims.length
+      ? `<approved_claims note="the only numbers, prices and time spans you may state">\n${claims.filter((c) => c.status === "active").map((c) => `- ${c.claim_text}`).join("\n") || "none"}\n</approved_claims>\n\n`
+      : "") +
     `Respond with ONLY a JSON object: {"title": the H1, "seo_title": at most ${SEO_TITLE_MAX} characters, ` +
     `"meta_description": at most ${META_MAX} characters that make a searcher click, "slug": short-url-slug, ` +
     `"html": the article body using only <h2>, <h3>, <p>, <ul>, <ol>, <li>, <table>, <tr>, <th>, <td>, <strong>, <em>, <a href>, no <h1>}.`;
@@ -178,12 +185,15 @@ export async function draft_seo_article(params: Record<string, unknown>, ctx?: T
   const words = wordCount(html);
   const links = new Set(internalLinks(html, website)).size;
   const quality = checkQuality(page);
+  const claimCheck = validateClaims(`${draft.title}\n${htmlToText(html)}`, claims);
+  const unapproved = claims.length ? [...claimCheck.ungrounded, ...claimCheck.expired] : [];
   const warnings = [
+    ...(unapproved.length ? [`the publish gate will block this: ${unapproved.join(", ")} not in your approved claims`] : []),
     ...articleGateProblems({ internalLinks: links, text: page.text, keyword }).map((p) => `the publish gate will block this: ${p}`),
     ...(quality.stock_phrases.length ? [`stock phrases to reword: ${quality.stock_phrases.slice(0, 6).map((p) => `"${p.found}"`).join(", ")}`] : []),
     ...(quality.unsourced_claims.length ? [`${quality.unsourced_claims.length} claim(s) without a source: "${quality.unsourced_claims[0].claim.slice(0, 120)}"`] : []),
     ...(outline?.existing_page ? [`${outline.existing_page} already covers this search; improving that page may be better`] : []),
-    ...(outline ? [] : ["written without a content brief; run create_content_brief first for better results"]),
+    ...(outline ? [] : ["written without a content brief; for a stronger article, ask for a brief first and then a new draft"]),
   ];
   const report =
     `# ${draft.title.trim()}\n\nDraft for "${keyword}", ${words} words, ${links} links to our pages. GEO ${ready.geo}/100, AEO ${ready.aeo}/100.\n\n` +
@@ -442,7 +452,9 @@ async function logAttempt(ctx: ToolCtx, payload: Record<string, unknown>) {
     .insert({ business_id: ctx.businessId, task_id: ctx.taskId, agent: "marketing", type: "publish_attempt", payload });
 }
 
-async function markPublished(id: string, url: string | null) {
+// A practice run sent nothing, so the draft stays approved and can go out once the channel is connected.
+async function markPublished(id: string, url: string | null, dryRun: boolean): Promise<string | null> {
+  if (dryRun) return null;
   const publishedAt = new Date().toISOString();
   await getSupabase()
     .from("content_items")
@@ -476,12 +488,12 @@ export async function publish_social_post(params: Record<string, unknown>, ctx?:
 
   const result = await postToLinkedIn(item.body);
   const url = result.dry_run ? null : result.url;
-  const publishedAt = await markPublished(item.id, url);
+  const publishedAt = await markPublished(item.id, url, result.dry_run);
   await logAttempt(item.ctx, { tool: "publish_social_post", content_id: item.id, channel, dry_run: result.dry_run, url });
   return {
     status: "ok",
     summary: result.dry_run
-      ? `Dry run: "${item.title}" marked published on ${channel}, nothing was posted (LinkedIn keys not set)`
+      ? `Practice run: nothing was posted. Connect LinkedIn to post "${item.title}"; it stays approved until then.`
       : `Posted "${item.title}" on ${channel}: ${url}`,
     data: { content_id: item.id, channel, published_at: publishedAt, published_url: url, ...result },
   };
@@ -528,7 +540,7 @@ export async function send_newsletter(params: Record<string, unknown>, ctx?: Too
 
   const result = await sendNewsletterEmails(emails, `newsletter-${item.id}`);
   const count = result.dry_run ? result.would_send.count : result.sent;
-  const publishedAt = await markPublished(item.id, null);
+  const publishedAt = await markPublished(item.id, null, result.dry_run);
   await logAttempt(item.ctx, {
     tool: "send_newsletter",
     content_id: item.id,
@@ -555,11 +567,11 @@ export async function reply_in_community(params: Record<string, unknown>, ctx?: 
   const item = await approvedItem(params, ctx, "community_reply", "reply_in_community");
   const thread = item.channel ?? "general";
   const result = await postCommunityReply(thread, item.body);
-  const publishedAt = await markPublished(item.id, null);
+  const publishedAt = await markPublished(item.id, null, result.dry_run);
   await logAttempt(item.ctx, { tool: "reply_in_community", content_id: item.id, thread, dry_run: result.dry_run });
   return {
     status: "ok",
-    summary: `Dry run: reply to "${item.title}" marked published in ${thread}, nothing was posted (no community connected yet)`,
+    summary: `Practice run: nothing was posted in ${thread} (no community connected yet). The reply to "${item.title}" stays approved.`,
     data: { content_id: item.id, thread, published_at: publishedAt, ...result },
   };
 }

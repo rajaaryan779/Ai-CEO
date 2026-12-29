@@ -5,27 +5,23 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const textareaClass =
-  "min-h-40 w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
-
 export function DraftActions({
   id,
   body,
   openings,
-  editable,
+  canPick,
   measurable,
   published,
 }: {
   id: string;
   body: string;
   openings: string[];
-  editable: boolean;
+  canPick: boolean;
   measurable: boolean;
   published: boolean;
 }) {
   const router = useRouter();
-  const [panel, setPanel] = useState<"edit" | "result" | null>(null);
-  const [text, setText] = useState(body);
+  const [recording, setRecording] = useState(false);
   const [postedAt, setPostedAt] = useState("");
   const [views, setViews] = useState("");
   const [interactions, setInteractions] = useState("");
@@ -39,7 +35,7 @@ export function DraftActions({
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const json = (await res.json().catch(() => ({}))) as { error?: string; problems?: string[] };
       if (!res.ok) return setNotice(json.error ?? "That did not work. Try again.");
-      setPanel(null);
+      setRecording(false);
       setNotice(json.problems?.length ? `Saved, but it still needs an edit: ${json.problems.join("; ")}` : done);
       router.refresh();
     } catch {
@@ -48,12 +44,13 @@ export function DraftActions({
       setBusy(false);
     }
   }
-  const edit = (payload: { body: string } | { opening: string }) => send(`/api/marketing/drafts/${id}`, "PATCH", payload, "Saved.");
+  const pick = (opening: string) => send(`/api/marketing/drafts/${id}`, "PATCH", { opening }, "Saved.");
 
-  if (!editable && !measurable) return null;
+  const choosing = canPick && openings.length > 1;
+  if (!choosing && !measurable) return null;
   return (
     <div className="flex flex-col gap-3 border-t border-border pt-3">
-      {editable && openings.length > 1 && (
+      {choosing && (
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1 text-xs font-medium text-muted-foreground">Opening line</legend>
           {openings.map((opening) => (
@@ -64,7 +61,7 @@ export function DraftActions({
                 className="mt-1 accent-primary"
                 checked={body.startsWith(opening)}
                 disabled={busy}
-                onChange={() => edit({ opening })}
+                onChange={() => pick(opening)}
               />
               {opening}
             </label>
@@ -72,30 +69,13 @@ export function DraftActions({
         </fieldset>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        {editable && (
-          <Button size="sm" variant="outline" onClick={() => { setText(body); setPanel(panel === "edit" ? null : "edit"); }}>
-            Edit text
-          </Button>
-        )}
-        {measurable && (
-          <Button size="sm" variant="outline" onClick={() => setPanel(panel === "result" ? null : "result")}>
-            Record results
-          </Button>
-        )}
-      </div>
-
-      {panel === "edit" && (
-        <div className="flex flex-col gap-2">
-          <textarea aria-label="Draft text" className={textareaClass} value={text} onChange={(e) => setText(e.target.value)} />
-          <p className="text-xs text-muted-foreground">The writer learns from your changes. An edited draft needs approval again.</p>
-          <Button size="sm" className="self-start" disabled={busy || !text.trim()} onClick={() => edit({ body: text })}>
-            {busy ? "Saving…" : "Save"}
-          </Button>
-        </div>
+      {measurable && (
+        <Button size="sm" variant="outline" className="self-start" onClick={() => setRecording(!recording)}>
+          Record results
+        </Button>
       )}
 
-      {panel === "result" && (
+      {recording && (
         <form
           className="flex flex-col gap-2"
           onSubmit={(e) => {

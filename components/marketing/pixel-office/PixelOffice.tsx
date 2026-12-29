@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
 import { DESK_SEATS, HEAD_PODIUM, CEO_TERMINAL } from "./pathfinding";
 import {
@@ -51,6 +51,8 @@ type RenderItem = {
   draw: (ctx: CanvasRenderingContext2D) => void;
 };
 
+const noSubscribe = () => () => {};
+
 export function PixelOffice({
   bots,
   onOpenAgent,
@@ -63,17 +65,16 @@ export function PixelOffice({
   const overlayRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const botsRef = useRef(bots);
-  botsRef.current = bots;
   const onOpenAgentRef = useRef(onOpenAgent);
-  onOpenAgentRef.current = onOpenAgent;
+  useEffect(() => {
+    botsRef.current = bots;
+    onOpenAgentRef.current = onOpenAgent;
+  });
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // False on the server and for the first browser render, true after.
+  const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
 
   useEffect(() => {
     const container = containerRef.current;

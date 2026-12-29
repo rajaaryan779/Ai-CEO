@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
+import { guarded } from "@/lib/auth/guard";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
-import { guarded } from "@/lib/auth/guard";
 
 const ApproveSchema = z.object({ document_id: z.string().uuid() });
 

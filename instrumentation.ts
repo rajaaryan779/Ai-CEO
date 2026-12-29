@@ -9,11 +9,18 @@ export async function register() {
     if (process.env.NODE_ENV === "development") setTimeout(start, 90_000).unref();
     else start();
 
-    // On Netlify a scheduled function runs the timers; a local server runs them itself.
+    // On Netlify a scheduled function runs the timers; a local server runs them itself. JOBS_SWEEP=0 turns them off.
     const { isServerless } = await import("@/lib/jobs/secret");
-    if (!isServerless()) {
+    if (!isServerless() && process.env.JOBS_SWEEP !== "0") {
       const { sweep } = await import("@/lib/jobs/sweep");
-      const tick = () => void sweep().catch((err) => console.warn("[sweep]", (err as Error).message));
+      let running = false; // a slow sweep is not started twice
+      const tick = () => {
+        if (running) return;
+        running = true;
+        void sweep()
+          .catch((err) => console.warn("[sweep]", (err as Error).message))
+          .finally(() => { running = false; });
+      };
       setTimeout(tick, 120_000).unref();
       setInterval(tick, 15 * 60_000).unref();
     }

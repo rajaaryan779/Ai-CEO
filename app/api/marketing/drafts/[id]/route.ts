@@ -4,16 +4,20 @@ import { editDraft } from "@/lib/marketing/draft-actions";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { guarded } from "@/lib/auth/guard";
 
-const Change = z
-  .object({ body: z.string().max(20_000).optional(), opening: z.string().max(200).optional() })
-  .refine((c) => (c.body === undefined) !== (c.opening === undefined), { message: "send either the text or an opening line" });
+// Either the founder's own words (title and text) or one of the offered opening lines.
+const Change = z.union([
+  z.object({ title: z.string().trim().min(1).max(500), body: z.string().trim().min(1).max(100_000) }).strict(),
+  z.object({ opening: z.string().min(1).max(200) }).strict(),
+]);
 
-// The founder's own edit to a draft. It goes back to "draft", so it is approved again before anything goes out.
+// The founder's own edit of a draft. It goes back to "draft" and is checked again; the publish gate
+// reads the new text before it can go out. A post waiting for approval or already live can't be
+// changed here, so what was approved is what gets published.
 async function handlePatch(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const parsed = Change.safeParse(await request.json().catch(() => null));
   if (!z.string().uuid().safeParse(id).success || !parsed.success) {
-    return NextResponse.json({ error: parsed.error?.issues[0]?.message ?? "invalid request" }, { status: 400 });
+    return NextResponse.json({ error: "A draft needs a title and some text." }, { status: 400 });
   }
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
