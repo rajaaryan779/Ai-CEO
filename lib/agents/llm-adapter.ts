@@ -16,6 +16,7 @@ import {
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 import { endpointUrlError } from "@/lib/marketing/endpoint-guard";
 import { providerErrorMessage } from "@/lib/agents/provider-error";
+import { fetchWhenBusy } from "@/lib/agents/provider-retry";
 
 export type { ChatTurn, PromptPayload };
 
@@ -45,7 +46,7 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<SecretProvider, string> = {
   openai: "gpt-4o-mini",
   openrouter: "openai/gpt-4o-mini",
   gemini: "gemini-2.5-flash",
-  nvidia: "meta/llama-3.3-70b-instruct",
+  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
   deepseek: "deepseek-chat",
   custom: "",
 };
@@ -151,7 +152,7 @@ async function callProviderPayload(
   if (cfg.provider === "gemini") {
     const base = chatEndpointFor("gemini", cfg.endpointUrl);
     const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
+    const res = await fetchWhenBusy(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(buildGeminiRequestBody(payload)),
@@ -170,7 +171,7 @@ async function callProviderPayload(
 
   if (cfg.provider === "anthropic") {
     const url = chatEndpointFor("anthropic", cfg.endpointUrl);
-    const res = await fetch(url, {
+    const res = await fetchWhenBusy(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -198,7 +199,7 @@ async function callProviderPayload(
   };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const res = await fetch(url, {
+  const res = await fetchWhenBusy(url, {
     method: "POST",
     headers,
     body: JSON.stringify(
@@ -207,7 +208,7 @@ async function callProviderPayload(
     signal,
   });
   if (!res.ok) {
-    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status));
+    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status, model));
   }
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const text = json.choices?.[0]?.message?.content ?? "";
@@ -428,7 +429,7 @@ export async function streamPayloadForAgent(
     });
   }
   if (!res.ok || !res.body) {
-    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status));
+    throw new Error(providerErrorMessage(await res.json().catch(() => ({})), cfg.provider, res.status, model));
   }
 
   await consumeSseLines(res.body, (raw) => {

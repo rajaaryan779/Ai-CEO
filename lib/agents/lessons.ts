@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
-import { generateJson } from "@/lib/agents/claude-cli";
+import { generateJsonForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { DEPARTMENT_IDS } from "@/lib/agents/registry";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
@@ -121,7 +121,8 @@ export async function distillLessons() {
     };
   });
 
-  const { lessons } = await generateJson(
+  const { lessons } = await generateJsonForAgent(
+    await resolveAgentModelConfig(business.id, "ceo"),
     LessonsSchema,
     "You help an AI company's department agents learn from results. A \"prediction\" result compares a task's " +
       "predicted change in a metric with what happened (accuracy_score 1 = spot on, 0 = far off); when simulated is " +

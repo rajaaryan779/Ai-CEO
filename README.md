@@ -2,7 +2,8 @@
 
 An AI operating team with two departments, Marketing and Sales: give it a
 business objective, a CEO agent turns it into tasks, the department agents act on them through a
-policy engine, and a live dashboard shows the whole loop — plan, act, learn.
+policy engine and report back, and the CEO reviews the results until the goal is
+met. A live dashboard shows the whole loop — plan, act, report, review, learn.
 
 Built against [`STEVE_PLAN.md`](STEVE_PLAN.md), which has the full
 architecture, data model, and week-by-week plan. This README is the
@@ -10,7 +11,8 @@ architecture, data model, and week-by-week plan. This README is the
 Subsystems: [`docs/knowledge-rag.md`](docs/knowledge-rag.md) (RAG + knowledge
 graph), [`docs/knowledge-ui.md`](docs/knowledge-ui.md) (knowledge base UI),
 [`docs/intelligence-bot.md`](docs/intelligence-bot.md) (Marketing's research bot
-and web search). Architecture map for coding agents: [`AGENTS.md`](AGENTS.md).
+and web search), [`docs/seo-bot.md`](docs/seo-bot.md) (Marketing's SEO bot).
+Architecture map for coding agents: [`AGENTS.md`](AGENTS.md).
 
 ## How it works, in one paragraph
 
@@ -21,8 +23,12 @@ defined in one registry file, `lib/agents/registry.ts`. Each task runs
 automatically: the department agent picks a tool call, the policy engine
 allows/denies/pauses it for approval, the tool executes (Marketing's SEO tools write real articles and refresh plans with Claude; the other drafts are templates; publishing runs as a dry run until connectors are set up), the
 world model nudges the KPI the task predicted it would move, and the result
-is scored against that prediction to (sometimes) distill a lesson. Everything
-is logged to an append-only event log and streamed to the dashboard live.
+is scored against that prediction to (sometimes) distill a lesson. Every
+finished or failed task is reported to the CEO. When a goal has no open tasks
+left, the CEO reads the results, says what is lagging, and closes the goal,
+sends out 1–3 more tasks (at most 3 rounds on its own) or asks the founder. A
+goal with a target number closes only when real, not simulated, data reaches
+it. Everything is logged to an append-only event log and streamed to the dashboard live.
 
 ## Stack
 
@@ -34,7 +40,8 @@ is logged to an append-only event log and streamed to the dashboard live.
   tradeoff (each call takes 30–80s; see Known limitations below). An agent
   can instead use its own API key (Anthropic, OpenAI-compatible or Gemini),
   routed by [`lib/agents/llm-adapter.ts`](lib/agents/llm-adapter.ts); keys are
-  saved in Supabase or, as a fallback, in `.local-data/agent-store.json`.
+  saved in Supabase or, as a fallback, in `.local-data/agent-store.json`. A
+  provider that is briefly overloaded is retried for about a minute.
 - Local knowledge RAG: `@huggingface/transformers` embeddings (bge-small,
   384-d, downloaded once into `.local-data/models`), pgvector, and a
   LightRAG-style knowledge graph — see [`docs/knowledge-rag.md`](docs/knowledge-rag.md).
@@ -60,8 +67,8 @@ The local Supabase runs on ports 553xx; create `.env.local` with
 
 Using a hosted Supabase project instead: point those three variables at it and
 run each file in `supabase/migrations/` (in name order) in the SQL editor. New
-migrations are applied the same way, by hand; the newest (`20261214*`) add the
-knowledge graph/RAG tables and `intel_snapshots`.
+migrations are applied the same way, by hand; the newest (`20261219*`) add
+lesson scoping, outcome columns and proposed claims.
 
 Optional web search for the Intelligence Bot: set `SEARXNG_URL`,
 `SEARXNG_PYTHON` and `SEARXNG_LAUNCHER` and `instrumentation.ts` starts a local
@@ -81,7 +88,9 @@ app/                 Next.js pages and API routes
 components/           Dashboard UI (shadcn-based) + client components
                        (knowledge/ = knowledge base, marketing/ = Marketing office)
 lib/agents/           claude-cli.ts (LLM wrapper), llm-adapter.ts (per-agent
-                       models), ceo.ts, department.ts, evaluator.ts,
+                       models), ceo.ts (plans), ceo-review.ts (reviews),
+                       ceo-context.ts (what the CEO knows), department.ts,
+                       evaluator.ts,
                        schemas.ts (Zod action/plan schemas)
 lib/tools/             Tool implementations (marketing, sales, intelligence)
 lib/intelligence/      Crawler, web search chain, competitor/keyword/pricing/
@@ -136,6 +145,12 @@ supabase/migrations/   Schema migrations + seed.sql
   task execution immediately; already-queued tasks just wait.
 - **Company** (`/company`) — the startup's core facts (product, customers,
   pricing, cash and burn, brand voice, red lines). Every agent reads them.
+- **CEO** (`/agents/ceo`) — give it a goal, see which department has which task,
+  what each one reported and where the company is lagging. When the CEO needs
+  you, answer it in the box on that goal; "Review now" asks it to look again.
+  The page also holds its model and API key, every connected agent, chat and
+  the company database. Work given to the CFO, COO or Chief of Staff goes
+  through the CEO, who picks the department.
 - **Executive team** (`/agents`) — CFO (money), COO (operations) and Chief of
   Staff (your daily brief) review the whole company on demand and write
   reports with findings and recommendations. Numbers come from computed facts,

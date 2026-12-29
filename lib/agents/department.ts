@@ -5,6 +5,7 @@ import { companyBrief, parseProfile } from "@/lib/company/profile";
 import { type UsageCallback } from "@/lib/agents/claude-cli";
 import { generateJsonForAgent, resolveAgentModelConfig, type ResolvedAgentModel } from "@/lib/agents/llm-adapter";
 import { evaluateTask } from "@/lib/agents/evaluator";
+import { reportToCeo } from "@/lib/agents/ceo-reports";
 import { lessonsTextFor } from "@/lib/agents/lessons";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
@@ -132,6 +133,19 @@ export function scopeDeptToBot(dept: DeptConfig, scope: BotScope, mcpNames: Set<
   };
 }
 
+// A finished task goes back up to the CEO. Returns the id of a handoff task, if any.
+async function reportCompletion(
+  businessId: string,
+  task: RunningTask,
+  fromBot: string | null,
+  action: DeptAction,
+  toolResult: Awaited<ReturnType<ToolFn>>,
+): Promise<string | null> {
+  if (task.agent === "marketing") return reportMarketingCompletion(businessId, task, fromBot, action.tool, toolResult, action.manual);
+  await reportToCeo(businessId, task, { ok: true, tool: action.tool, summary: toolResult.summary, data: toolResult.data });
+  return null;
+}
+
 // After a marketing tool finishes: the bot reports to Marketing Head, Marketing
 // Head reports to the CEO, and the bot hands off to its next teammate by queuing
 // a task for it under the same objective. Returns that task's id (the caller's
@@ -155,13 +169,7 @@ async function reportMarketingCompletion(
     summary: `Reported to Marketing Head: ${toolResult.summary}`,
     status: "completed",
   });
-  await supabase.from("events").insert({
-    business_id: businessId,
-    task_id: taskId,
-    agent: "marketing",
-    type: "department_report_to_ceo",
-    payload: { from_department: "marketing", bot_id: fromBot, tool, summary: toolResult.summary, data: toolResult.data },
-  });
+  await reportToCeo(businessId, task, { ok: true, bot_id: fromBot, tool, summary: toolResult.summary, data: toolResult.data });
   if (!fromBot) return null;
   const hop = handoffHop(task.description);
   if (manual || hop >= MAX_HANDOFF_HOPS || !worthHandingOff(toolResult.data)) return null;
@@ -248,10 +256,14 @@ export async function runDeptTask(taskId: string) {
   // A person's task waits for them to mark it done; no agent runs it.
   if (task.agent === "human") return { status: "queued" as const, note: "waiting on a team member" };
 
-  const dept = DEPARTMENTS[task.agent as string];
-  if (!dept) throw new Error(`no department agent for '${task.agent}'`);
-
   const businessId = (task.objectives as { business_id: string }).business_id;
+  if (!DEPARTMENTS[task.agent as string]) {
+    // Ended, not left queued: a task nobody can run would keep its goal open forever.
+    const reason = `no department agent for '${task.agent}'`;
+    await supabase.from("tasks").update({ status: "failed", result: { ok: false, reason } }).eq("id", taskId);
+    await reportToCeo(businessId, task, { ok: false, summary: reason });
+    throw new Error(reason);
+  }
 
   // Kill switch + cost cap (STEVE_PLAN.md 2.8/7): checked before flipping the
   // task to "running" so it stays "queued" and simply resumes once the
@@ -355,6 +367,7 @@ export async function runDeptTask(taskId: string) {
       type: "agent_error",
       payload: result,
     });
+    await reportToCeo(businessId, task, { ok: false, bot_id: taskBotId, summary: result.reason });
     throw err;
   }
 }
@@ -384,6 +397,7 @@ export async function runChosenTool(taskId: string, action: { tool: string; para
     const result = { ok: false, reason: (err as Error).message };
     await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
     await supabase.from("events").insert({ business_id: businessId, task_id: taskId, agent: task.agent, type: "agent_error", payload: result });
+    await reportToCeo(businessId, task, { ok: false, bot_id: botId, tool: action.tool, summary: result.reason });
     return { status: "failed" as const, result };
   }
 }
@@ -455,6 +469,7 @@ export async function actOnChoice(
   if (policy.decision === "deny") {
     const result = { ok: false, reason: policy.reason };
     await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
+    await reportToCeo(businessId, task, { ok: false, tool: action.tool, summary: `Stopped by a company rule: ${policy.reason}` });
     return { status: "failed" as const, result };
   }
 
@@ -502,8 +517,7 @@ export async function actOnChoice(
       : null;
   await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
 
-  const handoffTaskId =
-    task.agent === "marketing" ? await reportMarketingCompletion(businessId, task, fromBot, action.tool, toolResult, action.manual) : null;
+  const handoffTaskId = await reportCompletion(businessId, task, fromBot, action, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult, handoffTaskId };
@@ -608,6 +622,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
       type: "approval_rejected",
       payload: result,
     });
+    await reportToCeo(businessId, task, { ok: false, tool: action?.tool, summary: "The founder rejected this action" });
     return { status: "failed" as const, result };
   }
 
@@ -618,6 +633,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     const result = { ok: false, reason };
     await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
     await supabase.from("events").insert({ business_id: businessId, task_id: taskId, agent: task.agent, type, payload });
+    await reportToCeo(businessId, task, { ok: false, tool: action.tool, summary: reason });
     return { status: "failed" as const, result };
   };
 
@@ -662,8 +678,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
       : null;
   await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
 
-  const handoffTaskId =
-    task.agent === "marketing" ? await reportMarketingCompletion(businessId, task, fromBot, action.tool, toolResult, action.manual) : null;
+  const handoffTaskId = await reportCompletion(businessId, task, fromBot, action, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult, handoffTaskId };

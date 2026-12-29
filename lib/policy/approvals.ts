@@ -1,5 +1,6 @@
 import { getSupabase } from "@/lib/supabase/server";
 import { notify } from "@/lib/notify";
+import { reportToCeo } from "@/lib/agents/ceo-reports";
 import { supervisorOf, teamFor } from "@/lib/team";
 
 const HOUR = 36e5;
@@ -38,6 +39,7 @@ export async function expireApproval(taskId: string) {
     type: "approval_expired",
     payload: result,
   });
+  await reportToCeo(businessId, { id: task.id as string, agent: task.agent as string }, { ok: false, summary: result.reason });
   await notify({
     type: "approval_expired",
     title: `Approval expired: a ${task.agent} action was cancelled`,

@@ -3,6 +3,7 @@ import { start } from "workflow/api";
 import { getSupabase } from "@/lib/supabase/server";
 import { runChosenTool, runDeptTask, resolveApproval } from "@/lib/agents/department";
 import { planForObjective } from "@/lib/agents/ceo";
+import { reviewObjective } from "@/lib/agents/ceo-review";
 import { sortTasksByPriority } from "@/lib/agents/priority";
 import { approvalDeadline, expireApproval } from "@/lib/policy/approvals";
 import { replanAllowed } from "@/lib/agents/handoff";
@@ -38,6 +39,7 @@ export async function approvalTimerWorkflow(taskId: string) {
   "use workflow";
   await sleep(await approvalDeadlineStep(taskId));
   await expireApprovalStep(taskId);
+  await closeLoop(taskId);
 }
 
 async function approveTaskStep(taskId: string) {
@@ -147,11 +149,16 @@ async function runChain(taskId: string, first?: TaskRun): Promise<string[]> {
 
 // Replaces the sequential after() loop that used to run objective's tasks —
 // same order, same "one real claude -p call at a time", now durable + priority-ordered.
-// Replanned tasks join the end of the same queue.
+// Replanned tasks join the end of the same queue. When it is empty the CEO reviews the
+// results and may add the next round (at most MAX_CEO_ROUNDS, lib/agents/ceo-loop.ts).
 export async function runObjectiveWorkflow(objectiveId: string, taskIds: string[]) {
   "use workflow";
-  const queue = await prioritizeTaskIdsStep(taskIds);
-  for (let i = 0; i < queue.length; i++) queue.push(...(await runChain(queue[i])));
+  let next = taskIds;
+  while (next.length) {
+    const queue = await prioritizeTaskIdsStep(next);
+    for (let i = 0; i < queue.length; i++) queue.push(...(await runChain(queue[i])));
+    next = await ceoReviewStep(objectiveId);
+  }
 }
 
 export async function runSingleTaskWorkflow(taskId: string) {
@@ -182,7 +189,34 @@ async function objectiveOfStep(taskId: string) {
 }
 
 async function startReplanned(taskId: string, ids: string[]) {
-  if (!ids.length) return;
+  if (!ids.length) return closeLoop(taskId);
   const objectiveId = await objectiveOfStep(taskId);
   if (objectiveId) await start(runObjectiveWorkflow, [objectiveId, ids]);
+}
+
+// The CEO reads the finished goal's results; returns the next round's task ids.
+// Does nothing while other tasks of the goal are still open.
+async function ceoReviewStep(objectiveId: string, byFounder = false, note = "") {
+  "use step";
+  return reviewObjective(objectiveId, byFounder, note);
+}
+
+async function closeLoop(taskId: string) {
+  const objectiveId = await objectiveOfStep(taskId);
+  if (!objectiveId) return;
+  const next = await ceoReviewStep(objectiveId);
+  if (next.length) await start(runObjectiveWorkflow, [objectiveId, next]);
+}
+
+// After a task ended outside a workflow: a person marked it done, or the founder rejected it.
+export async function taskEndedWorkflow(taskId: string) {
+  "use workflow";
+  await closeLoop(taskId);
+}
+
+// The founder answered the CEO, or pressed "Review now", on the CEO's page.
+export async function ceoReviewWorkflow(objectiveId: string, note = "") {
+  "use workflow";
+  const next = await ceoReviewStep(objectiveId, true, note);
+  if (next.length) await start(runObjectiveWorkflow, [objectiveId, next]);
 }

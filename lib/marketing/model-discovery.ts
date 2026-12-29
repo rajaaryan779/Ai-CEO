@@ -45,9 +45,8 @@ export const FALLBACK_MODELS: Record<SecretProvider, DiscoveredModel[]> = {
     { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
   ],
   nvidia: [
-    { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B Instruct" },
-    { id: "deepseek-ai/deepseek-r1", label: "DeepSeek R1" },
-    { id: "nvidia/llama-3.1-nemotron-70b-instruct", label: "Llama 3.1 Nemotron 70B" },
+    // NVIDIA retires models often; keep only ones checked to answer.
+    { id: "nvidia/nemotron-3-ultra-550b-a55b", label: "Nemotron 3 Ultra 550B" },
   ],
   deepseek: [
     { id: "deepseek-chat", label: "DeepSeek Chat (V3)" },
@@ -201,6 +200,14 @@ export function parseModelsPayload(provider: SecretProvider, payload: unknown): 
   return dedupeModels(models);
 }
 
+// The first model is used when an agent has a key but no model chosen. NVIDIA lists every model
+// alphabetically, chat or not and some no longer served, so a known chat model goes first there.
+export function mergeModels(provider: SecretProvider, live: DiscoveredModel[], known: DiscoveredModel[]): DiscoveredModel[] {
+  if (provider === "custom") return live;
+  if (provider !== "nvidia") return dedupeModels([...live, ...known]);
+  return dedupeModels([...live.filter((m) => known.some((k) => k.id === m.id)), ...live]);
+}
+
 export async function discoverModels(input: {
   provider: SecretProvider;
   apiKey?: string;
@@ -265,7 +272,7 @@ export async function discoverModels(input: {
       const json = (await res.json()) as unknown;
       const parsed = parseModelsPayload(provider, json);
       if (parsed.length > 0) {
-        const merged = provider === "custom" ? parsed : dedupeModels([...parsed, ...fallback]);
+        const merged = mergeModels(provider, parsed, fallback);
         cache.set(cacheKey, { expiresAt: now + CACHE_TTL_MS, models: merged });
         return { ok: true, provider, endpoint_url: baseUrl, source: "live", models: merged };
       }

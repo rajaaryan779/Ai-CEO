@@ -105,7 +105,7 @@ type BotSecretInfo = {
   adapter_type?: string | null;
 };
 
-async function loadBotSecretsSafe(businessId: string): Promise<Map<string, BotSecretInfo>> {
+export async function loadBotSecretsSafe(businessId: string): Promise<Map<string, BotSecretInfo>> {
   const map = new Map<string, BotSecretInfo>();
   for (const [botId, rec] of listLocalSecrets(businessId)) {
     map.set(botId, {

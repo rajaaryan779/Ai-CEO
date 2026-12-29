@@ -7,6 +7,8 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { normalizeChatReply, resolveAgentChat, withoutToolRefusals } from "@/lib/agents/chat";
 import { TASK_PRIORITIES } from "@/lib/agents/priority";
 import { readJsonObject } from "@/lib/api/guards";
+import { companySituation } from "@/lib/agents/ceo-context";
+import { EXECUTIVE_ROSTER } from "@/lib/agents/roster";
 import { generateTextForAgent, resolveAgentModelConfig, streamPayloadForAgent, type PromptPayload } from "@/lib/agents/llm-adapter";
 import { appendLocalMessage, getLocalMessages } from "@/lib/agents/local-store";
 import {
@@ -197,16 +199,17 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     const blocked = await spendBlockedReason(business.id, resolved.agent, resolved.botId ?? undefined);
     if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
 
-    // AI CEO delegation: creates an objective + prioritized plan
-    if (resolved.agent === "ceo") {
+    // The CEO turns the request into a goal and a plan. Work given to the CFO, COO or Chief of
+    // Staff goes the same way: they advise and have no tools, so the CEO picks the department.
+    if (EXECUTIVE_ROSTER.some((e) => e.id === resolved.agent)) {
       const { data: objective, error: objErr } = await supabase
         .from("objectives")
         .insert({
           business_id: business.id,
           text: message,
-          target_metric: "leads_per_week",
-          target_value: 25,
-          deadline: new Date(Date.now() + 7 * 864e5).toISOString(),
+          // The founder named no number here, so none is made up.
+          target_metric: "n/a",
+          target_value: 0,
           kind: "goal",
         })
         .select()
@@ -215,7 +218,14 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
         return NextResponse.json({ error: objErr?.message ?? "Failed to create objective" }, { status: 500 });
       }
 
-      const tasks = await planForObjective(objective.id);
+      let tasks: Awaited<ReturnType<typeof planForObjective>>;
+      try {
+        tasks = await planForObjective(objective.id);
+      } catch (err) {
+        // Same as /api/objectives: no dead goal left behind.
+        await supabase.from("objectives").delete().eq("id", objective.id);
+        return NextResponse.json({ error: `The CEO could not plan this: ${(err as Error).message}` }, { status: 502 });
+      }
       if (priority === "critical" || priority === "high") {
         await supabase
           .from("tasks")
@@ -247,9 +257,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     }
 
     // Marketing Head / Individual Bot / Department delegation
-    const effectiveAgent = resolved.agent === "cfo" || resolved.agent === "coo" || resolved.agent === "chief_of_staff"
-      ? "marketing"
-      : resolved.agent;
+    const effectiveAgent = resolved.agent;
     // A target bot only applies to Marketing, and only if it is a real bot.
     const requestedBot = resolved.botId || targetBotId || null;
     const effectiveBotId =
@@ -349,12 +357,13 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     agentKey: resolved.agentKey,
     department: resolved.agent === "ceo" ? null : resolved.agent,
   };
-  const [pack, retrieved] = await Promise.all([
+  const [pack, retrieved, situation] = await Promise.all([
     knowledgePack(knowledgeScope).catch(() => ""),
     retrieveKnowledge({ ...knowledgeScope, query: message }).catch((err: Error) => {
       console.warn("[knowledge] chat retrieval failed:", err.message);
       return null;
     }),
+    resolved.agent === "ceo" ? companySituation(business.id) : null,
   ]);
   const staticSystem = `${resolved.systemPrompt}\nCompany: ${business.name} (${business.type}). Goal: ${business.goal}.${pack ? `\n\n${pack}` : ""}`;
   let liveResearchContext = "";
@@ -401,6 +410,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
 
   // Include attached doc/media context + top available documents/deliverables so every agent can interact with them
   const assetBlocks: string[] = [];
+  if (situation) assetBlocks.push(`[COMPANY RIGHT NOW]\n${situation}`);
   if (attachedContext) {
     assetBlocks.push(`[ATTACHED ASSET CONTEXT]\n${attachedContext}`);
   }

@@ -82,7 +82,11 @@ export async function resolveAgentChat(businessId: string, rawKey: string): Prom
         ? `You oversee the Marketing team (${MARKETING_BOTS.map((b) => b.name).join(", ")}) and report completed work to the AI CEO.`
         : "",
       isCeo
-        ? "You turn company goals into prioritized plans across departments (Marketing, Sales, Human) and synthesize department reports."
+        ? "You turn company goals into prioritized plans across departments (Marketing, Sales, Human) and synthesize department reports. " +
+          "The [COMPANY RIGHT NOW] block holds your live KPIs, goals, department workload and the latest reports from the CFO, COO, Chief of Staff and departments: use it to say where the company is lagging and why. " +
+          "When the founder wants ideas, brainstorm: give a few distinct options with the trade-off of each, name the department that would do it, and recommend one. " +
+          "Never invent numbers, and say when a number is simulated or missing. " +
+          "From chat you cannot start work: when the founder wants something done, tell them to send it in Delegate Task, which turns it into a plan for the departments."
         : "",
       "Be concise, direct, and grounded in company context.",
     ]

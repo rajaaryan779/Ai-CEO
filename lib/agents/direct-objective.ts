@@ -1,5 +1,7 @@
 import { getSupabase } from "@/lib/supabase/server";
 
+export const DIRECT_OBJECTIVE_TEXT = "Direct Agent Delegations";
+
 // Work the founder starts directly (chat delegation, a tool run by hand) hangs off this objective.
 export async function getOrCreateDirectObjective(businessId: string): Promise<string> {
   const supabase = getSupabase();
@@ -7,7 +9,7 @@ export async function getOrCreateDirectObjective(businessId: string): Promise<st
     .from("objectives")
     .select("id")
     .eq("business_id", businessId)
-    .eq("text", "Direct Agent Delegations")
+    .eq("text", DIRECT_OBJECTIVE_TEXT)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -17,7 +19,7 @@ export async function getOrCreateDirectObjective(businessId: string): Promise<st
     .from("objectives")
     .insert({
       business_id: businessId,
-      text: "Direct Agent Delegations",
+      text: DIRECT_OBJECTIVE_TEXT,
       target_metric: "tasks_completed",
       target_value: 10,
       deadline: new Date(Date.now() + 30 * 864e5).toISOString(),
