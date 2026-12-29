@@ -2,7 +2,7 @@
 
 **Status:** Architectural Specification (Reverse-Engineered from Paperclip `ultron`)  
 **Target Codebase:** `f:\Ai-CEO`  
-**Reference Codebase:** `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron`  
+**Reference Codebase:** `<paperclip repo>`  
 **Last Updated:** 2026-12-11 (§0 added; the Paperclip sections are unchanged)  
 
 ---

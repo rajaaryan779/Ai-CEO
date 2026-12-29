@@ -64,6 +64,7 @@ import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { requirePageSession } from "@/lib/auth/page";
 import { eventSummary } from "@/lib/event-summary";
 
 // For these, a rise is bad news.
@@ -158,6 +159,7 @@ type Event = {
 };
 
 export default async function Home() {
+  await requirePageSession();
   const supabase = getSupabase();
 
   const { data: business } = await supabase

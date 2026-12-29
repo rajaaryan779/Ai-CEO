@@ -4,6 +4,8 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { generateJson as cliGenerateJson, generateText as cliGenerateText, type TokenUsage, type UsageCallback } from "@/lib/agents/claude-cli";
 import { chatEndpointFor, normalizeSecretLookupKey } from "@/lib/agents/llm-endpoints";
 import { getLocalSecret } from "@/lib/agents/local-store";
+import { guardedFetch } from "@/lib/net/outbound";
+import { estimateCostUsd } from "@/lib/agents/pricing";
 import {
   buildAnthropicRequestBody,
   buildGeminiRequestBody,
@@ -168,7 +170,7 @@ async function callProviderPayload(
     };
     const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
     const usage = mergeStreamUsage("gemini", model, emptyUsage(model), json);
-    return { text: text.trim(), costUsd: 0, usage };
+    return { text: text.trim(), costUsd: estimateCostUsd(model, usage), usage };
   }
 
   if (cfg.provider === "anthropic") {
@@ -189,7 +191,7 @@ async function callProviderPayload(
     const json = (await res.json()) as { content?: Array<{ text?: string }> };
     const text = json.content?.map((c) => c.text ?? "").join("") ?? "";
     const usage = mergeStreamUsage("anthropic", model, emptyUsage(model), json);
-    return { text: text.trim(), costUsd: 0, usage };
+    return { text: text.trim(), costUsd: estimateCostUsd(model, usage), usage };
   }
 
   // OpenAI-compatible (openai, nvidia, deepseek, openrouter, custom)
@@ -215,7 +217,7 @@ async function callProviderPayload(
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   const text = json.choices?.[0]?.message?.content ?? "";
   const usage = mergeStreamUsage(cfg.provider, model, emptyUsage(model), json);
-  return { text: text.trim(), costUsd: 0, usage };
+  return { text: text.trim(), costUsd: estimateCostUsd(model, usage), usage };
 }
 
 async function callProviderText(
@@ -337,7 +339,7 @@ export async function streamPayloadForAgent(
   if (cfg.provider === "gemini") {
     const base = chatEndpointFor("gemini", cfg.endpointUrl);
     const url = `${base}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
+    const res = await guardedFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(buildGeminiRequestBody(payload)),
@@ -361,13 +363,13 @@ export async function streamPayloadForAgent(
         // ignore partial JSON
       }
     });
-    await onUsage?.(0, usage);
+    await onUsage?.(estimateCostUsd(model, usage), usage);
     return { text: fullText.trim(), usage };
   }
 
   if (cfg.provider === "anthropic") {
     const url = chatEndpointFor("anthropic", cfg.endpointUrl);
-    const res = await fetch(url, {
+    const res = await guardedFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -392,7 +394,7 @@ export async function streamPayloadForAgent(
         // ignore
       }
     });
-    await onUsage?.(0, usage);
+    await onUsage?.(estimateCostUsd(model, usage), usage);
     return { text: fullText.trim(), usage };
   }
 
@@ -405,7 +407,7 @@ export async function streamPayloadForAgent(
   };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  let res = await fetch(url, {
+  let res = await guardedFetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify(
@@ -421,7 +423,7 @@ export async function streamPayloadForAgent(
   });
   if (!res.ok && res.status === 400 && cfg.provider !== "custom") {
     // Some OpenAI-compatible proxies reject stream_options; retry cleanly without it
-    res = await fetch(url, {
+    res = await guardedFetch(url, {
       method: "POST",
       headers,
       body: JSON.stringify(
@@ -450,7 +452,7 @@ export async function streamPayloadForAgent(
     }
   });
 
-  await onUsage?.(0, usage);
+  await onUsage?.(estimateCostUsd(model, usage), usage);
   return { text: fullText.trim(), usage };
 }
 

@@ -242,7 +242,7 @@ export function DepartmentSettings({
             <input
               value={metricVal}
               onChange={(e) => setMetricVal(e.target.value)}
-              placeholder="Metric (e.g. 60 days, $950)"
+              placeholder="Metric (e.g. 60 days, 25%)"
               className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary"
             />
             <div className="flex gap-2">

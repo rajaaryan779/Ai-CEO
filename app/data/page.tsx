@@ -9,6 +9,7 @@ import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { ManualKpiForm, CsvKpiUpload } from "@/components/kpi-intake";
 import { emailLive } from "@/lib/connectors/email";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ const EXAMPLE = `[
 ]`;
 
 export default async function DataPage() {
+  await requirePageSession();
   const supabase = getSupabase();
 
   const { data: business } = await supabase

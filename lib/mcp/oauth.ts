@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { getServiceSupabase } from "@/lib/supabase/admin";
+import { guardedFetch } from "@/lib/net/outbound";
 
 type Row = {
   server_id: string;
@@ -108,8 +109,11 @@ export async function startSignIn(server: { id: string; url: string }, redirectU
   if (error) throw new Error(error.message);
 
   const provider = new StoredProvider(row, true);
-  const result = await auth(provider, { serverUrl: server.url });
-  return result === "REDIRECT" ? provider.authorizationUrl?.toString() ?? null : null;
+  const result = await auth(provider, { serverUrl: server.url, fetchFn: guardedFetch });
+  // The browser is sent to this address, so it must be a web page, never javascript: or data:.
+  const login = provider.authorizationUrl;
+  if (result === "REDIRECT" && login && login.protocol !== "https:" && login.protocol !== "http:") throw new Error("the server sent an invalid login address");
+  return result === "REDIRECT" ? login?.toString() ?? null : null;
 }
 
 // The provider sent the founder back with ?code&state: swap the code for tokens.
@@ -122,7 +126,7 @@ export async function finishSignIn(state: string, code: string) {
   const { data: server } = await supabase.from("mcp_servers").select("name, url").eq("id", row.server_id).maybeSingle();
   if (!server?.url) throw new Error("that server no longer exists");
 
-  await auth(new StoredProvider(row, false), { serverUrl: server.url, authorizationCode: code });
+  await auth(new StoredProvider(row, false), { serverUrl: server.url, authorizationCode: code, fetchFn: guardedFetch });
   await supabase.from("mcp_oauth").update({ state: null, code_verifier: null }).eq("server_id", row.server_id);
   // An old "not signed in" error no longer applies.
   await supabase.from("mcp_servers").update({ status: "untested", last_error: null }).eq("id", row.server_id);

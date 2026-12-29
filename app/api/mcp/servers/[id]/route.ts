@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { listTools } from "@/lib/mcp/client";
 import { startSignIn } from "@/lib/mcp/oauth";
 import { Departments } from "@/lib/mcp/servers";
+import { guarded } from "@/lib/auth/guard";
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("test") }),
@@ -16,7 +17,7 @@ const Body = z.discriminatedUnion("action", [
 // tool's permission); {action: "remove"} deletes the server and its tools (the
 // founder's own config, not an agent action); {action: "update"} changes who
 // can use it and whether it can publish.
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -86,3 +87,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ status: "error", error: last_error }, { status: 502 });
   }
 }
+
+export const POST = guarded(handlePost);

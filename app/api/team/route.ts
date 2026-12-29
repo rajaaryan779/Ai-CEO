@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { DEPARTMENT_IDS } from "@/lib/agents/registry";
+import { guarded } from "@/lib/auth/guard";
 
 const MemberSchema = z.object({
   name: z.string({ error: "a name is required" }).trim().min(1, { error: "a name is required" }).max(100),
@@ -25,7 +26,7 @@ async function firstBusinessId() {
 }
 
 // ponytail: no login check, same as every other dashboard route today.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = MemberSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
 }
 
 // Body: {id, expert_reviewer}. Marks or unmarks a member as expert reviewer.
-export async function PATCH(request: Request) {
+async function handlePatch(request: Request) {
   const parsed = z
     .object({ id: z.string().min(1), expert_reviewer: z.boolean() })
     .safeParse(await request.json().catch(() => null));
@@ -78,7 +79,7 @@ export async function PATCH(request: Request) {
   return NextResponse.json({ id, expert_reviewer });
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const id = new URL(request.url).searchParams.get("id");
   const businessId = await firstBusinessId();
   if (!id || !businessId) return NextResponse.json({ error: "member id required" }, { status: 400 });
@@ -100,3 +101,7 @@ export async function DELETE(request: Request) {
   });
   return NextResponse.json({ removed: id });
 }
+
+export const POST = guarded(handlePost);
+export const PATCH = guarded(handlePatch);
+export const DELETE = guarded(handleDelete);

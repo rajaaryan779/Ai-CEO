@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { profileForUpdate } from "@/lib/company/profile";
 import { readJsonObject } from "@/lib/api/guards";
+import { guarded } from "@/lib/auth/guard";
 
 const BasicsSchema = z.object({
   name: z.string({ error: "Company name is required" }).trim().min(1, { error: "Company name is required" }).max(100),
@@ -12,7 +13,7 @@ const BasicsSchema = z.object({
 
 // ponytail: no login check, same as every other dashboard route today.
 // Gate it with the rest once Supabase Auth lands (STEVE_PLAN.md 2.9).
-export async function PUT(request: Request) {
+async function handlePut(request: Request) {
   const body = await readJsonObject(request);
   const basics = BasicsSchema.safeParse(body);
   if (!basics.success) {
@@ -52,3 +53,5 @@ export async function PUT(request: Request) {
   }
   return NextResponse.json({ changed });
 }
+
+export const PUT = guarded(handlePut);

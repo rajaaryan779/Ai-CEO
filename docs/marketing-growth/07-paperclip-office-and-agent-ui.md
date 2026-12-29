@@ -1,7 +1,7 @@
 # 07 — Paperclip Visual Office, Org Hierarchy & Standalone Agent Workspace UI Blueprint
 
 > **Status:** Research & Extraction Specification; part of the target UI is now built differently (see §0). Last checked against code: 2026-12-11.  
-> **Inspected Source:** `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron`  
+> **Inspected Source:** `<paperclip repo>`  
 > **Target Repository:** `f:\Ai-CEO` (Next.js 16.4 App Router, React 19, Tailwind CSS v4, `motion`, `@base-ui/react`, Supabase)
 
 ---
@@ -28,7 +28,7 @@ Still not built: `components/agent-status-capsule.tsx`, `components/agent-capsul
 ## 1. Executive Overview & Key Findings
 
 ### 1.1 What Paperclip (`ultron`) Actually Implements
-Direct inspection of `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\ui\src` reveals that Paperclip does **not** use a pixel-art or isometric "bots sitting at desks" 2D game canvas. Instead, Paperclip achieves a tactile, spatial "live office" experience through **four composable UI systems**:
+Direct inspection of `<paperclip repo>\ui\src` reveals that Paperclip does **not** use a pixel-art or isometric "bots sitting at desks" 2D game canvas. Instead, Paperclip achieves a tactile, spatial "live office" experience through **four composable UI systems**:
 
 1. **Live Agent Presence & Motion Motifs:**
    - **`AgentCapsule`** (`ui/src/components/AgentCapsule.tsx`) — Paperclip's signature *"the capsule is the agent"* 3-state animated pill (`slot` → `configured` → `online`) using stacked CSS/SVG layers, `motion/react` `pathLength` perimeter drawing, rising gradient liquid (`agent-cap-rise`), and breathing status rings (`agent-cap-online` / `agent-cap-online-blue`).
@@ -137,7 +137,7 @@ Paperclip avoids visual clutter on deep workspaces using a **3-tier shell** (`La
 ## 4. Security & License Check
 
 ### 4.1 License Compatibility
-- **Paperclip License:** `MIT License` (`Copyright (c) 2025 Paperclip AI`, verified in `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\LICENSE` and `ui/package.json`).
+- **Paperclip License:** `MIT License` (`Copyright (c) 2025 Paperclip AI`, verified in `<paperclip repo>\LICENSE` and `ui/package.json`).
 - **Verdict:** **Cleared for adaptation.** Under MIT, Ai-CEO may copy, modify, and adapt UI components, CSS animations, and layout algorithms provided the Paperclip MIT copyright/permission notice is preserved in adapted component headers or `THIRD_PARTY_NOTICES`.
 
 ### 4.2 Security & Guardrail Audit

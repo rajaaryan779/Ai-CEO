@@ -1,9 +1,15 @@
+// Every page and API route needs a signed-in, allowed person (see lib/auth/gate.ts).
 import { NextResponse, type NextRequest } from "next/server";
+import { deniedResponse, gateRequest } from "@/lib/auth/gate";
 
-// "Is the app up?" checks ask for "/" with HEAD, the desktop preview about every second.
-// Answer them here: rendering the home page for each one runs a dozen database queries.
 export function proxy(request: NextRequest) {
-  return request.method === "HEAD" ? new NextResponse(null, { status: 200 }) : NextResponse.next();
+  // "Is the app up?" checks ask for "/" with HEAD, the desktop preview about every second.
+  // Answered empty: it renders nothing and reads nothing, so it needs no sign-in.
+  if (request.method === "HEAD" && request.nextUrl.pathname === "/") return new NextResponse(null, { status: 200 });
+  const result = gateRequest(request, process.env);
+  return result === "allow" ? NextResponse.next() : deniedResponse(result, request.url);
 }
 
-export const config = { matcher: "/" };
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+};

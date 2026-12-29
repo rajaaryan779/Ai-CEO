@@ -104,7 +104,7 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
     supportsLiveTest: false,
     testDescription: "Validates X (Twitter) API v2 handle and OAuth 2.0 token.",
     fields: [
-      { key: "account_handle", label: "X Handle", type: "text", required: true, placeholder: "@oyelabs" },
+      { key: "account_handle", label: "X Handle", type: "text", required: true, placeholder: "@example" },
       { key: "access_token", label: "OAuth 2.0 Bearer / User Token", type: "password", required: true, secret: true, placeholder: "AAAA..." },
     ],
   },
@@ -113,7 +113,7 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
     supportsLiveTest: true,
     testDescription: "Verifies REST API authentication via GET {site_url}/wp-json/wp/v2/users/me.",
     fields: [
-      { key: "site_url", label: "WordPress Site URL", type: "url", required: true, placeholder: "https://oyelabs.com" },
+      { key: "site_url", label: "WordPress Site URL", type: "url", required: true, placeholder: "https://example.com" },
       { key: "username", label: "WordPress Username", type: "text", required: true, placeholder: "editorial-bot" },
       {
         key: "application_password",
@@ -139,7 +139,7 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
     supportsLiveTest: true,
     testDescription: "Sends a signed POST ping with X-AiCEO-Signature (HMAC-SHA256).",
     fields: [
-      { key: "endpoint_url", label: "Webhook Endpoint URL", type: "url", required: true, placeholder: "https://hooks.oyelabs.com/publish" },
+      { key: "endpoint_url", label: "Webhook Endpoint URL", type: "url", required: true, placeholder: "https://hooks.example.com/publish" },
       { key: "hmac_secret", label: "HMAC-SHA256 Signing Secret", type: "password", required: true, secret: true, placeholder: "whsec_..." },
     ],
   },
@@ -185,7 +185,7 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
     supportsLiveTest: false,
     testDescription: "Validates Search Console property URL and Google Service Account JSON.",
     fields: [
-      { key: "site_url", label: "Verified Property URL", type: "url", required: true, placeholder: "https://oyelabs.com" },
+      { key: "site_url", label: "Verified Property URL", type: "url", required: true, placeholder: "https://example.com" },
       {
         key: "service_account_json",
         label: "Service Account JSON",
@@ -202,7 +202,7 @@ export const CONNECTOR_SCHEMAS: Record<string, ConnectorSchemaDef> = {
     testDescription: "Verifies Resend API key via GET https://api.resend.com/domains.",
     fields: [
       { key: "api_key", label: "Resend API Key", type: "password", required: true, secret: true, placeholder: "re_..." },
-      { key: "from_email", label: "Verified From Email", type: "email", required: true, placeholder: "hello@oyelabs.com" },
+      { key: "from_email", label: "Verified From Email", type: "email", required: true, placeholder: "hello@example.com" },
     ],
   },
 };

@@ -48,7 +48,7 @@ export type CrawlSummary = {
   pages: CrawledPage[];
 };
 
-export const USER_AGENT = "AiCEO-IntelligenceBot/1.1 (+https://oyelabs.com)";
+export const USER_AGENT = "AiCEO-IntelligenceBot/1.1";
 const FETCH_TIMEOUT_MS = 12_000;
 const HIGH_SIGNAL = /\/(pricing|plans|product|products|solutions|services|about|about-us|case-stud|customers|portfolio|our-work|blog|contact|contact-us)(?:\/|$|\?)/i;
 

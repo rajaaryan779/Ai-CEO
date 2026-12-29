@@ -14,12 +14,12 @@
 
 - **Zero Docker changes:** Never modify `supabase/config.toml` or break `npx supabase start` compatibility.
 - **No committed secrets:** `.env.local` must remain gitignored (`.gitignore` line 34).
-- **Evidence before claims:** Verify `localhost:3000` HTTP 200 and seeded OyeLabs row counts before marking Phase 0 done.
+- **Evidence before claims:** Verify `localhost:3000` HTTP 200 and seeded Rivah row counts before marking Phase 0 done.
 
 ## Review Focus
 
 - **Missing `SUPABASE_SERVICE_ROLE_KEY`:** `lib/supabase/admin.ts` throws on `/connections` OAuth if unset — verify all 3 env vars in `.env.local`.
-- **Empty database after link:** `supabase db push` applies schema migrations but does not run `seed.sql` automatically — verify `businesses` has the OyeLabs row.
+- **Empty database after link:** `supabase db push` applies schema migrations but does not run `seed.sql` automatically — verify `businesses` has the Rivah row.
 - **Claude CLI auth:** `claude -p` fails if not logged in — verify `claude --version` / dry check.
 
 ---
@@ -52,4 +52,4 @@
   Run: `npm run build`
   Expected: Exit `0`.
 - [ ] **Step 3: Start dev server and verify live integration**
-  Run: `npm run dev` and verify `GET http://localhost:3000` returns HTTP 200 rendering the seeded OyeLabs Overview dashboard (KPI cards, objectives, org map) with zero `supabaseUrl is required` errors.
+  Run: `npm run dev` and verify `GET http://localhost:3000` returns HTTP 200 rendering the seeded Rivah Overview dashboard (KPI cards, objectives, org map) with zero `supabaseUrl is required` errors.

@@ -9,12 +9,13 @@
 
 ## Implementation Status (as of 2026-12-11)
 
-This spec is still mostly a plan. The Content & Creative Bot (`creative` in `lib/marketing/bots.ts`) has four default tools.
+This spec is partly built. The Content & Creative Bot (`creative` in `lib/marketing/bots.ts`) has six tools.
 
 **Built**
-- **Draft tools (`lib/tools/marketing.ts`):** `draft_social_post` `{platform, topic}`, `draft_newsletter` `{topic, audience}`, `draft_press_release` `{headline}`, `draft_community_reply` `{thread, question}`.
-  - Each saves a `content_items` draft (`kind` social / newsletter / press / community_reply).
-  - Today they fill **fixed text templates**: they make no model call and do no grounding. Only `draft_seo_article` (the SEO bot) writes with a model from company data and the brand/messaging documents.
+- **Draft tools (`lib/tools/creative.ts`, skill `lib/marketing/skills/creative.md`):** `draft_social_post`, `draft_carousel`, `repurpose_content`, `draft_newsletter`, `draft_press_release`, `draft_community_reply`.
+  - Each is written by the model from the company profile, brand and messaging documents and active claims, and saved as a `content_items` draft.
+  - `lib/marketing/creative.ts` checks every draft for numbers not in those facts, expired claims, placeholders and platform length, plus banned phrases. The writer gets one chance to fix it; what still fails is saved with `gate.passed = false` and shown as "needs edit".
+- **Slide images:** `GET /api/marketing/creative/[id]/card?slide=n` draws a 1080x1350 PNG from the draft's own text with `next/og`.
 - **Claims gate:** `lib/marketing/claims.ts` (`extractQuantitativeAssertions`, `validateClaims`; tests in `claims.check.mjs`) is called from `checkPolicy`. When the business has `claims_library` rows, a public tool is denied if the draft has ungrounded or expired numeric claims. Claims are matched against `claims_library` rows, not against `claim_ids` on the draft.
 - **Sign-off:** expert sign-off for regulated businesses (`assertSignedOff`, `content_items.reviewed_by`) is enforced before any publish.
 - **Media on posts:** `content_items` has `post_format` (`text`, `image`, `video`, `reel`, `carousel`, `pdf_carousel`, `article`, `short`), `media_urls[]` and `video_url` (`20261210000000_agent_secrets_and_run_policy.sql`). These are set by hand through the planner (`app/api/marketing/schedule/route.ts`, `components/marketing/planner-scheduler.tsx`) and listed as "Media" by `app/api/assets/route.ts`. No tool generates or uploads media.

@@ -39,9 +39,9 @@
 ### Task 1: Dynamic Model Discovery & Custom Endpoint Fetching (API + UI)
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\packages\adapters\claude-local\src\server\models.ts`
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\adapters\codex-models.ts`
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\routes\agents.ts` (`/adapters/:type/models`, `/adapters/:type/test-environment`)
+- `<paperclip repo>\packages\adapters\claude-local\src\server\models.ts`
+- `<paperclip repo>\server\src\adapters\codex-models.ts`
+- `<paperclip repo>\server\src\routes\agents.ts` (`/adapters/:type/models`, `/adapters/:type/test-environment`)
 
 **Files:**
 - Create: `supabase/migrations/20261210010000_bot_model_and_endpoint.sql`
@@ -76,8 +76,8 @@
 ### Task 2: Real Multi-Provider Runtime Adapter Layer
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\packages\adapter-utils\src\types.ts`
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\adapters\http\execute.ts`
+- `<paperclip repo>\packages\adapter-utils\src\types.ts`
+- `<paperclip repo>\server\src\adapters\http\execute.ts`
 
 **Files:**
 - Create: `lib/agents/llm-adapter.ts`
@@ -99,8 +99,8 @@
 ### Task 3: Per-Bot Budget Enforcement & Accurate Spend Attribution
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\budgets.ts`
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\costs.ts`
+- `<paperclip repo>\server\src\services\budgets.ts`
+- `<paperclip repo>\server\src\services\costs.ts`
 
 **Files:**
 - Modify: `lib/agents/department.ts`
@@ -117,8 +117,8 @@
 ### Task 4: Atomic Task Claiming, Concurrency Guard & Runtime Policy Enforcement
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\heartbeat.ts` (`claimQueuedRun`, `startNextQueuedRunForAgent`)
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\agent-start-lock.ts`
+- `<paperclip repo>\server\src\services\heartbeat.ts` (`claimQueuedRun`, `startNextQueuedRunForAgent`)
+- `<paperclip repo>\server\src\services\agent-start-lock.ts`
 
 **Files:**
 - Modify: `lib/agents/department.ts`
@@ -135,8 +135,8 @@
 ### Task 5: Strong Feedback Loop, Bounded Replan Guard & Real Handoff Execution
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\recovery\run-liveness-continuations.ts`
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\heartbeat.ts` (`scheduleBoundedRetryForRun`)
+- `<paperclip repo>\server\src\services\recovery\run-liveness-continuations.ts`
+- `<paperclip repo>\server\src\services\heartbeat.ts` (`scheduleBoundedRetryForRun`)
 
 **Files:**
 - Modify: `workflows/task-run.ts`
@@ -154,7 +154,7 @@
 ### Task 6: Scheduled Approval Sweep & Orphaned Run Recovery
 
 **Paperclip Reference (RE before implementing):**
-- `C:\Users\shree\Desktop\Projects\Oyelabs\paperclip\office paperclip\ultron\server\src\services\heartbeat.ts` (`reapOrphanedRuns`)
+- `<paperclip repo>\server\src\services\heartbeat.ts` (`reapOrphanedRuns`)
 
 **Files:**
 - Create: `lib/agents/recovery.ts`

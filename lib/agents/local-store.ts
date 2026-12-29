@@ -1,3 +1,4 @@
+import { isServerless } from "../jobs/secret.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -75,6 +76,8 @@ function readStore(): StoreData {
 // Write a temp file then rename over the store, so a crash mid-write never leaves a
 // truncated file. Windows can briefly refuse the rename while another reader holds it.
 function writeStore(data: StoreData) {
+  // A hosted server has a read-only disk, and API keys must not land in temporary files.
+  if (isServerless()) throw new Error("could not save to the database, and the hosted app has nowhere else to keep it");
   fs.mkdirSync(STORE_DIR, { recursive: true });
   const tmp = `${STORE_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");

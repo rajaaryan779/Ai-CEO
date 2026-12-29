@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { followupsObjectiveId } from "@/lib/agents/recommendations";
 import { announceHumanTask } from "@/lib/agents/human";
 import { teamFor } from "@/lib/team";
+import { guarded } from "@/lib/auth/guard";
 
 const AssignSchema = z.object({
   assignee_id: z.string({ error: "pick a person" }).min(1, { error: "pick a person" }),
@@ -12,7 +13,7 @@ const AssignSchema = z.object({
 });
 
 // The founder gives a task directly to a team member.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = AssignSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
@@ -58,3 +59,5 @@ export async function POST(request: Request) {
   await announceHumanTask(business.id, task, assignee, "founder");
   return NextResponse.json({ id: task.id });
 }
+
+export const POST = guarded(handlePost);

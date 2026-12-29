@@ -3,8 +3,9 @@ import { getSupabase } from "@/lib/supabase/server";
 import { DepartmentConnectionUpsertSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { maskConfigSecrets } from "@/lib/marketing/connector-schemas";
+import { guarded } from "@/lib/auth/guard";
 
-export async function GET() {
+async function handleGet() {
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
@@ -22,7 +23,7 @@ export async function GET() {
   return NextResponse.json({ connections });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = DepartmentConnectionUpsertSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid connection" }, { status: 400 });
 
@@ -49,3 +50,6 @@ export async function POST(request: Request) {
       : null,
   });
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);

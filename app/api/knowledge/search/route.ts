@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
+import { guarded } from "@/lib/auth/guard";
 
 const QuerySchema = z.object({
   q: z.string().trim().min(1, "q is required").max(2000),
@@ -10,7 +11,7 @@ const QuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(20).optional(),
 });
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const sp = new URL(request.url).searchParams;
   const parsed = QuerySchema.safeParse({
     q: sp.get("q") ?? "",
@@ -34,3 +35,5 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }
+
+export const GET = guarded(handleGet);

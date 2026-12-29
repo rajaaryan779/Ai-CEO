@@ -296,7 +296,9 @@ export async function runDeptTask(taskId: string) {
     return { status: "queued" as const, note: blocked };
   }
 
-  await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
+  // Claim it: of two clicks or a retried job, only one gets to run (and pay for) the task.
+  const { data: claimed } = await supabase.from("tasks").update({ status: "running" }).eq("id", taskId).eq("status", "queued").select("id");
+  if (!claimed?.length) throw new Error("task is already being run");
 
   try {
     const lessonsText = await lessonsTextFor({ businessId, agent: task.agent, botId: taskBotId });
@@ -397,7 +399,9 @@ export async function runChosenTool(taskId: string, action: { tool: string; para
   const objective = task.objectives as unknown as { business_id: string; businesses: { status: string } };
   const businessId = objective.business_id;
   const botId = (task.bot_id as string | null) ?? String(task.description).match(/\[bot:([a-z_]+)\]/)?.[1] ?? "";
-  await supabase.from("tasks").update({ status: "running" }).eq("id", taskId);
+  // Claim it, as runDeptTask does: a repeated job does not run the tool twice.
+  const { data: claimed } = await supabase.from("tasks").update({ status: "running" }).eq("id", taskId).eq("status", "queued").select("id");
+  if (!claimed?.length) throw new Error("task is already being run");
   try {
     if (objective.businesses.status === "paused") throw new Error("agents are paused; resume them first");
     const blocked = await spendBlockedReason(businessId, task.agent, `marketing:${botId}`);

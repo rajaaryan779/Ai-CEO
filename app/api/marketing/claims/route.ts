@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
 import { ClaimCreateSchema, ClaimPatchSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = ClaimCreateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid claim" }, { status: 400 });
 
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ claim: data });
 }
 
-export async function PATCH(request: Request) {
+async function handlePatch(request: Request) {
   const parsed = ClaimPatchSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid claim update" }, { status: 400 });
 
@@ -36,3 +37,6 @@ export async function PATCH(request: Request) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ claim: data });
 }
+
+export const POST = guarded(handlePost);
+export const PATCH = guarded(handlePatch);

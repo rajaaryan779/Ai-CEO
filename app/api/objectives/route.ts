@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { planForObjective } from "@/lib/agents/ceo";
-import { runObjectiveWorkflow } from "@/workflows/task-run";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { expireOverdueApprovals } from "@/lib/policy/approvals";
 import { parseObjectiveInput } from "@/lib/api/objective-input";
+import { guarded } from "@/lib/auth/guard";
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const input = parseObjectiveInput(await request.json().catch(() => null));
   if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 });
   const { text, target_metric, target_value, deadline } = input.value;
@@ -51,15 +51,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
   }
 
-  // STEVE_PLAN.md Week 4 ("a full demo runs without manual steps") + §3
-  // (Vercel Workflow for crash-safe, pausable task execution): run each
-  // planned task through a durable workflow instead of a best-effort
-  // background callback. Sequential, not parallel — these are real
-  // `claude -p` calls (slow, real cost), and a risky one still stops at
-  // needs_approval for a human.
+  // Run the planned tasks in the background, one at a time (real model calls:
+  // slow, real cost). A risky one still stops at needs_approval for a human.
   if (tasks?.length) {
-    await start(runObjectiveWorkflow, [objective.id, tasks.map((t) => t.id)]);
+    await enqueue({ kind: "objective", objectiveId: objective.id, taskIds: tasks.map((t) => t.id) });
   }
 
   return NextResponse.json({ objective, tasks });
 }
+
+export const POST = guarded(handlePost);

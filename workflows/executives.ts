@@ -1,7 +1,6 @@
 import { runExecutive, type ReviewerId } from "@/lib/agents/executives";
 
 async function runExecutiveStep(id: ReviewerId) {
-  "use step";
   try {
     await runExecutive(id);
   } catch {
@@ -10,9 +9,8 @@ async function runExecutiveStep(id: ReviewerId) {
 }
 
 // In order (CFO, COO, then Chief of Staff), so the daily brief can quote the other two reports.
-// ponytail: runs on demand only; add a daily schedule (sleep("1d") loop or cron) once deployed.
+// ponytail: runs on demand only; add a daily scheduled function if wanted.
 export async function runExecutivesWorkflow(ids: ReviewerId[]) {
-  "use workflow";
   for (const id of ids) {
     await runExecutiveStep(id);
   }

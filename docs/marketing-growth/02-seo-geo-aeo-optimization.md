@@ -53,7 +53,7 @@ For Ai-CEO (where `lib/kpis/metrics.ts` and `lib/agents/registry.ts` explicitly 
 | **Real-User Click Behavior with AIO** | Users click a traditional organic result only **8% of the time** when an AIO is present vs. **15%** without an AIO. | [Pew Research](https://www.pewresearch.org/) | Being cited *inside* the generative answer is mandatory to capture the remaining high-intent referral clicks. |
 | **GEO Visibility Lift (Princeton / Georgia Tech)** | Targeted GEO tactics boost visibility in generative responses by **up to 40%** across `GEO-bench` (~10,000 queries, 25 domains). | [Aggarwal et al., KDD '24 / arXiv:2311.09735](https://arxiv.org/abs/2311.09735) | Encode GEO heuristics (stats, citations, quotes) directly into `draft_seo_article` prompts and Publish Gate checks. |
 | **Top GEO Tactics (Empirical Breakdown)** | **Quotation Addition:** +30–41%; **Statistics Addition:** +32–37%+; **Citation Addition:** +30–40%; **Keyword Stuffing:** fails / reduces visibility. | [Aggarwal et al., KDD '24](https://arxiv.org/abs/2311.09735) | Replace vague claims with verified stats from `documents`, expert quotes, and primary citations; reject keyword-stuffed drafts. |
-| **GEO "Equalizer Effect"** | Lower-ranked sites in traditional SERPs gain disproportionately from GEO optimizations, displacing incumbents in AI answers. | [Aggarwal et al., KDD '24](https://arxiv.org/abs/2311.09735) | Startup/SMB brands (like OyeLabs) can win AI citations even before achieving high Domain Rating. |
+| **GEO "Equalizer Effect"** | Lower-ranked sites in traditional SERPs gain disproportionately from GEO optimizations, displacing incumbents in AI answers. | [Aggarwal et al., KDD '24](https://arxiv.org/abs/2311.09735) | Startup/SMB brands (like Rivah) can win AI citations even before achieving high Domain Rating. |
 | **`llms.txt` Adoption & Pitfalls** | **5–10%** valid adoption across tech/Tranco samples; naive HTTP `200 OK` checks overcount by >2x due to HTML fallback pages. | [llmstxt.org](https://llmstxt.org/) / [Thunderbit](https://thunderbit.com/) | Serve `/llms.txt` with strict `text/markdown; charset=utf-8` headers and validate Markdown structure in CI/audit tools. |
 | **Core Web Vitals (CrUX 28-day field)** | Good thresholds: **LCP ≤ 2.5s**, **INP ≤ 200ms** (replaced FID), **CLS ≤ 0.1**. *Not* exposed in standard GSC REST API. | [Google Search Central / web.dev](https://web.dev/articles/vitals) | Query the **CrUX API** (or BigQuery CrUX) separately from the GSC Search Analytics API. |
 
@@ -139,8 +139,8 @@ sequenceDiagram
 #### A. Buying-Intent Keyword Clustering & Cannibalization Guard
 Currently, `draft_seo_article` (`lib/tools/marketing.ts`) accepts a single `keyword` string with no check against existing articles or target URLs.
 - **Intent Taxonomy:** Every keyword in `seo_keywords` is classified into one of four intents:
-  1. `transactional` / `buying` (e.g., `"uber clone script"`, `"cost to build a food delivery app"` — highest priority for Ai-CEO).
-  2. `commercial_comparison` (e.g., `"oyelabs vs appdupe"`, `"best white label delivery software"`).
+  1. `transactional` / `buying` (e.g., `"ai medical record summary software"`, `"clinical document search tool"` — highest priority for Ai-CEO).
+  2. `commercial_comparison` (e.g., `"rivah vs <competitor>"`, `"best ai tools for lab report review"`).
   3. `informational_ael` (e.g., `"how does on-demand delivery dispatch work"` — targeted for AEO/GEO awareness).
   4. `navigational_brand` (monitored for branded search click growth).
 - **Cluster Structure:** Keywords are grouped into **Topic Clusters** (`pillar_url`, `cluster_id`, `primary_keyword`, `secondary_keywords[]`). Before `draft_seo_article` creates a new draft, code checks `seo_keywords` and `content_items` for an existing published/drafted article targeting the same `focus_keyword` or `slug` to prevent keyword cannibalization.
@@ -203,15 +203,13 @@ Based on `Aggarwal et al. (2024)`, keyword stuffing fails, while **quotations, s
 Following [`llmstxt.org`](https://llmstxt.org/):
 - **`/llms.txt` Structure:**
   ```markdown
-  # OyeLabs
-  > OyeLabs builds custom on-demand delivery apps, SaaS platforms, and white-label marketplace solutions for startups and enterprises.
+  # Rivah
+  > Rivah answers questions over medical documents with citations, extracts lab values with flags, and summarises patient history for clinical review.
 
   ## Core Products & Solutions
-  - [Uber Clone Script](https://oyelabs.com/uber-clone-script/): White-label ride-hailing platform with driver, rider, and dispatch apps.
-  - [Food Delivery App Development](https://oyelabs.com/food-delivery-app-development/): End-to-end ordering and fleet dispatch solution.
+  - [Solutions](https://<rivah website>/solutions): What is available today and what is in development.
 
   ## Guides & Documentation
-  - [Cost to Build a Food Delivery App](https://oyelabs.com/blog/cost-to-build-food-delivery-app.md): Breakdown of MVP vs. enterprise build costs and timelines.
   ```
 - **Strict Validation Rules:**
   1. Must return `HTTP 200` with `Content-Type: text/markdown; charset=utf-8` (never `text/html` fallback).

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
 import { completeHumanTask } from "@/lib/agents/human";
-import { taskEndedWorkflow } from "@/workflows/task-run";
+import { enqueue } from "@/lib/jobs/queue";
+import { guarded } from "@/lib/auth/guard";
 
 // A team member reports back on their task: { outcome: "done" | "blocked", note? }.
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await request.json().catch(() => null);
   const outcome = body?.outcome;
@@ -13,6 +13,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const result = await completeHumanTask(id, outcome, note);
-  if (result.status === 200) await start(taskEndedWorkflow, [id]);
+  if (result.status === 200) await enqueue({ kind: "taskEnded", taskId: id });
   return NextResponse.json(result.body, { status: result.status });
 }
+
+export const POST = guarded(handlePost);

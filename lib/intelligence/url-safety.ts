@@ -5,7 +5,7 @@
 // not possible with fetch, so a fast DNS rebind between check and connect is
 // the remaining (narrow) gap.
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 
 const BLOCKED_HOSTS = new Set([
   "localhost", "ip6-localhost", "ip6-loopback", "metadata", "metadata.goog", "metadata.google.internal",
@@ -31,23 +31,22 @@ export function isPublicHttpsUrl(raw: string): boolean {
   return host.includes(".");
 }
 
+// Everything that is not the public internet. BlockList also matches the hex
+// spelling of IPv4-mapped addresses (::ffff:7f00:1), which string checks miss.
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
+  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3],
+] as const) PRIVATE.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [
+  ["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2001:db8::", 32], ["2002::", 16],
+  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+] as const) PRIVATE.addSubnet(net, bits, "ipv6");
+
 export function isPublicIp(ip: string): boolean {
-  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  if (isIP(v4) === 4) {
-    const [a, b] = v4.split(".").map(Number);
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false; // carrier-grade NAT (incl. Alibaba metadata)
-    if (a === 192 && b === 0) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    return true;
-  }
-  const v6 = ip.toLowerCase();
-  if (v6 === "::" || v6 === "::1") return false;
-  if (/^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("ff")) return false;
-  return isIP(v6) === 6;
+  const family = isIP(ip);
+  if (!family) return false;
+  return !PRIVATE.check(ip, family === 4 ? "ipv4" : "ipv6");
 }
 
 export async function assertPublicHost(hostname: string): Promise<void> {

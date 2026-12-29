@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardedFetch } from "@/lib/net/outbound";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 import { resolveRequestKey } from "@/lib/marketing/request-key";
 import { providerErrorMessage } from "@/lib/agents/provider-error";
+import { guarded } from "@/lib/auth/guard";
 
 const TestSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -25,7 +27,7 @@ function chatUrlFor(provider: SecretProvider, endpointUrl: string): string {
   return clean;
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = TestSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message ?? "Invalid test payload" }, { status: 400 });
@@ -73,7 +75,7 @@ export async function POST(request: Request) {
         body = { model: modelId, max_tokens: 1, messages: [{ role: "user", content: "ping" }] };
       }
 
-      const res = await fetch(targetUrl, {
+      const res = await guardedFetch(targetUrl, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
@@ -105,3 +107,5 @@ export async function POST(request: Request) {
       : `Verified ${provider} API key (${discovery.models.length} models fetched).`,
   });
 }
+
+export const POST = guarded(handlePost);

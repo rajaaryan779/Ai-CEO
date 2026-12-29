@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase/server";
+import { guarded } from "@/lib/auth/guard";
 
 // Kill switch (STEVE_PLAN.md 2.8): toggles the single seeded business
 // between active/paused. Paused blocks new planning and task execution
@@ -7,7 +8,7 @@ import { getSupabase } from "@/lib/supabase/server";
 // human approving/rejecting an already-paused task — that's a deliberate
 // override, not an autonomous run.
 // Body (optional): {paused: boolean}, the state wanted. Without it the status toggles.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const body = await request.json().catch(() => null);
   const wanted = body?.paused;
   if (wanted !== undefined && typeof wanted !== "boolean") {
@@ -42,3 +43,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ status: next, changed: true });
 }
+
+export const POST = guarded(handlePost);

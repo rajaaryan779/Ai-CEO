@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { DepartmentSettingsState } from "@/lib/marketing/workspace";
+import { localDay, toLocalInput } from "@/lib/marketing/calendar";
 
 type PostFormat = "text" | "image" | "video" | "reel" | "carousel" | "pdf_carousel" | "article" | "short";
 
@@ -21,6 +22,7 @@ type ContentRow = {
   post_format?: string | null;
   media_urls?: string[] | null;
   video_url?: string | null;
+  gate?: { passed?: boolean; reasons?: string[] } | null;
   created_at: string;
 };
 
@@ -73,6 +75,28 @@ function defaultKindForChannel(ch: string): "social" | "article" | "newsletter" 
   return "social";
 }
 
+// Overdue first, then day by day in the business's time zone, then drafts with no slot.
+function groupByDay(items: ContentRow[], timeZone: string, now: number) {
+  const groups = new Map<string, { label: string; items: ContentRow[] }>();
+  const add = (key: string, label: string, item: ContentRow) => {
+    if (!groups.has(key)) groups.set(key, { label, items: [] });
+    groups.get(key)!.items.push(item);
+  };
+  for (const i of items) {
+    if (i.status === "published") add("3", "Published", i);
+    else if (i.status === "rejected") add("4", "Rejected", i);
+    else if (!i.scheduled_for) add("2", "No slot yet", i);
+    else if (Date.parse(i.scheduled_for) <= now) add("0", "Due", i);
+    else {
+      const at = new Date(i.scheduled_for);
+      add(`1${localDay(at, timeZone)}`, at.toLocaleDateString("en-GB", { timeZone, weekday: "long", day: "numeric", month: "long" }), i);
+    }
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, g]) => ({ key, label: g.label, items: g.items.sort((a, b) => (a.scheduled_for ?? "").localeCompare(b.scheduled_for ?? "")) }));
+}
+
 export function PlannerScheduler({
   contentItems,
   settings,
@@ -96,6 +120,26 @@ export function PlannerScheduler({
   const [mDate, setMDate] = useState("");
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"auto" | "due" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [now] = useState(() => Date.now());
+
+  async function runCalendar(action: "auto" | "due") {
+    setBusy(action);
+    setNotice(null);
+    const res = await fetch(`/api/marketing/schedule/${action}`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string; scheduled?: { title: string; local: string }[]; waiting?: { title: string }[]; skipped?: { title: string; reason: string }[];
+    };
+    setBusy(null);
+    if (!res.ok) return setNotice(json.error ?? "That did not work. Try again.");
+    const done =
+      action === "auto"
+        ? json.scheduled?.length ? `Scheduled ${json.scheduled.map((s) => `"${s.title}" for ${s.local}`).join(", ")}.` : "No draft needed a slot."
+        : json.waiting?.length ? `Waiting for your approval on the Overview page: ${json.waiting.map((w) => `"${w.title}"`).join(", ")}.` : "Nothing was sent for approval.";
+    setNotice([done, ...(json.skipped ?? []).map((s) => `"${s.title}": ${s.reason}.`)].join(" "));
+    router.refresh();
+  }
 
   const formatOptions = CHANNEL_FORMAT_OPTIONS[mChannel] ?? [{ value: "text" as PostFormat, label: "Text Post" }];
   const needsImageUrls = mFormat === "image" || mFormat === "carousel" || mFormat === "pdf_carousel" || mFormat === "article";
@@ -156,12 +200,17 @@ export function PlannerScheduler({
   async function saveSchedule(id: string) {
     if (!dateInput) return;
     setSaving(true);
-    await fetch("/api/marketing/schedule", {
+    const res = await fetch("/api/marketing/schedule", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, scheduled_for: new Date(dateInput).toISOString() }),
+      body: JSON.stringify({ id, scheduled_for: dateInput }),
     });
     setSaving(false);
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      return setNotice(json.error ?? "Could not reschedule.");
+    }
+    setNotice(null);
     setEditingId(null);
     router.refresh();
   }
@@ -176,10 +225,16 @@ export function PlannerScheduler({
               Channel Cadence &amp; Frequency Caps
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              Timezone: {settings.timezone} · Both AI agents and founders can schedule posts with platform-wise formats &amp; media.
+              All times are {settings.timezone}. Scheduling never publishes: a due post waits for your approval.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => runCalendar("auto")}>
+              {busy === "auto" ? "Scheduling..." : "Give drafts a slot"}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => runCalendar("due")}>
+              {busy === "due" ? "Sending..." : "Send due posts for approval"}
+            </Button>
             <Button size="sm" onClick={() => setManualOpen((v) => !v)} className="gap-1.5">
               <Plus className="size-3.5" />
               Schedule Manual Post
@@ -190,6 +245,7 @@ export function PlannerScheduler({
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
+          {notice && <p role="status" className="rounded-lg border border-border bg-background/70 p-3 text-sm">{notice}</p>}
           {manualOpen && (
             <form onSubmit={createManualPost} className="grid gap-3 rounded-xl border border-primary/40 bg-background/80 p-4 text-sm sm:grid-cols-4">
               <input
@@ -323,7 +379,10 @@ export function PlannerScheduler({
               No content items yet. Click &ldquo;Schedule Manual Post&rdquo; or dispatch an AI marketing goal.
             </p>
           ) : (
-            contentItems.map((item) => (
+            groupByDay(contentItems, settings.timezone, now).map((group) => (
+              <section key={group.key} className="flex flex-col gap-2">
+                <h3 className="pt-2 text-sm font-semibold">{group.label} ({group.items.length})</h3>
+                {group.items.map((item) => (
               <div
                 key={item.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/70 px-3.5 py-2.5 text-sm"
@@ -352,9 +411,12 @@ export function PlannerScheduler({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span>{item.channel}</span>
                   <Badge variant="outline">{item.status}</Badge>
+                  {item.gate?.passed === false && (
+                    <Badge variant="destructive" title={(item.gate.reasons ?? []).join("; ")}>needs edit</Badge>
+                  )}
                   <span className="inline-flex items-center gap-1 tabular-nums">
                     <Clock className="size-3" />
-                    {item.scheduled_for ? new Date(item.scheduled_for).toLocaleString() : "Unscheduled"}
+                    {item.scheduled_for ? toLocalInput(item.scheduled_for, settings.timezone).replace("T", " ") : "Unscheduled"}
                   </span>
                   {item.status !== "published" && (
                     editingId === item.id ? (
@@ -378,7 +440,7 @@ export function PlannerScheduler({
                         variant="outline"
                         onClick={() => {
                           setEditingId(item.id);
-                          setDateInput(item.scheduled_for ? item.scheduled_for.slice(0, 16) : "");
+                          setDateInput(item.scheduled_for ? toLocalInput(item.scheduled_for, settings.timezone) : "");
                         }}
                       >
                         Reschedule
@@ -387,6 +449,8 @@ export function PlannerScheduler({
                   )}
                 </div>
               </div>
+                ))}
+              </section>
             ))
           )}
         </CardContent>

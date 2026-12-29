@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/api/guards";
+import { guarded } from "@/lib/auth/guard";
 
 const Body = z.object({ permission: z.enum(["approval", "allowed", "blocked"]) });
 
 // PATCH {permission}: whether agents must ask first, may use it, or never may.
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "tool not found" }, { status: 404 });
   const parsed = Body.safeParse(await request.json().catch(() => null));
@@ -23,3 +24,5 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!data) return NextResponse.json({ error: "tool not found" }, { status: 404 });
   return NextResponse.json(data);
 }
+
+export const PATCH = guarded(handlePatch);

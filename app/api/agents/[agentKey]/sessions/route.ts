@@ -4,11 +4,12 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
 import { readJsonObject } from "@/lib/api/guards";
 import { listChatThreads, loadThreadMessages, resumeThread, startNewThread } from "@/lib/agents/chat-threads";
+import { guarded } from "@/lib/auth/guard";
 
 // Chat history for one agent: the threads shown in the history sidebar, one thread's
 // messages, and the "New chat" / "Continue this chat" actions.
 
-export async function GET(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handleGet(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -38,7 +39,7 @@ const PostSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("resume"), thread_id: z.string().min(1) }),
 ]);
 
-export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const parsed = PostSchema.safeParse(await readJsonObject(request));
   if (!parsed.success) return NextResponse.json({ error: "action must be new or resume" }, { status: 400 });
@@ -57,3 +58,6 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     return NextResponse.json({ error: err instanceof Error ? err.message : "failed" }, { status: 400 });
   }
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);
