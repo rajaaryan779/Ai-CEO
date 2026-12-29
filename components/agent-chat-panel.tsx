@@ -33,6 +33,14 @@ const PRIORITY_STYLE: Record<Priority, string> = {
   low: "border-zinc-700 bg-zinc-800/60 text-zinc-400",
 };
 
+// Replies are plain text; only links to websites and to our stored documents become links.
+const CHAT_LINK = /(\[[^\]]+\]\((?:https?:\/\/|\/api\/marketing\/deliverables\?)[^\s)]+\))/g;
+const withLinks = (text: string) =>
+  text.split(CHAT_LINK).map((part, i) => {
+    const link = /^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(part);
+    return link && i % 2 ? <a key={i} href={link[2]} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-primary">{link[1]}</a> : part;
+  });
+
 export function AgentChatPanel({
   agentKey,
   agentName,
@@ -343,7 +351,7 @@ export function AgentChatPanel({
                       </Badge>
                     )}
                   </div>
-                  <p className="whitespace-pre-wrap leading-relaxed">{m.content}</p>
+                  <p className="whitespace-pre-wrap leading-relaxed">{isUser ? m.content : withLinks(m.content)}</p>
                 </div>
               );
             })

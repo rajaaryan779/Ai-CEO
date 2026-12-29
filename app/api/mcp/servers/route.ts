@@ -43,7 +43,11 @@ const ServerSchema = z
 // POST adds an MCP server. Secrets stay in .env.local: only env var NAMES are saved.
 // ponytail: no login check, same as every other dashboard route (STEVE_PLAN.md 2.9).
 export async function POST(request: Request) {
-  const parsed = ServerSchema.safeParse(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "send the server settings as a JSON object" }, { status: 400 });
+  }
+  const parsed = ServerSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
   }
@@ -70,7 +74,14 @@ export async function POST(request: Request) {
     .select("id")
     .single();
   if (error) {
-    const msg = error.code === "23505" ? `a server named "${s.name}" already exists` : error.message;
+    const msg =
+      error.code === "23505"
+        ? `a server named "${s.name}" already exists`
+        : /could not find the table/i.test(error.message)
+          ? "MCP servers need migration 20261125100000_mcp_servers.sql; run it in the Supabase SQL editor"
+          : /column|schema cache/i.test(error.message)
+            ? "MCP servers need migration 20261126100000_mcp_oauth.sql; run it in the Supabase SQL editor"
+            : error.message;
     return NextResponse.json({ error: msg }, { status: 400 });
   }
   return NextResponse.json({ id: data.id });

@@ -47,6 +47,15 @@ export type TokenUsage = {
   cache_read_tokens: number;
   total_tokens: number;
 };
+// A signed-out CLI stops every agent without its own key, so say how to fix it.
+const cliError = (reason: string) =>
+  new Error(
+    `claude -p failed: ${reason}` +
+      (/authenticat|oauth|\/login|not logged in/i.test(reason)
+        ? ". Sign in again by running `claude` in a terminal, or save an API key for this agent on its page."
+        : ""),
+  );
+
 export type UsageCallback = (costUsd: number, usage: TokenUsage) => void | Promise<void>;
 
 export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsage?: Record<string, unknown> }): TokenUsage {
@@ -66,11 +75,22 @@ export function tokenUsageFrom(cli: { usage?: Record<string, unknown>; modelUsag
   };
 }
 
+// A hung CLI (expired login prompt, network stall) would otherwise wedge a task in "running".
+const CLI_TIMEOUT_MS = Number(process.env.CLAUDE_CLI_TIMEOUT_MS) || 300_000;
+
 async function runClaude(prompt: string): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], { maxBuffer: 10 * 1024 * 1024 }));
+    ({ stdout } = await execFileAsync(claudeBinary(), ["-p", prompt, "--output-format", "json"], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: CLI_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    }));
   } catch (err) {
+    const e = err as { killed?: boolean; code?: unknown };
+    if (e.killed && e.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      throw new Error(`claude -p timed out after ${Math.round(CLI_TIMEOUT_MS / 1000)}s and was killed`);
+    }
     // A non-zero exit's message repeats the whole prompt; report the CLI's own error instead.
     const out = (err as { stdout?: string }).stdout ?? "";
     let reason = "";
@@ -79,12 +99,12 @@ async function runClaude(prompt: string): Promise<{ result: string; costUsd: num
     } catch {
       reason = out.trim().slice(0, 300);
     }
-    throw new Error(`claude -p failed: ${reason || `exit code ${(err as { code?: unknown }).code ?? "unknown"}`}`);
+    throw cliError(reason || `exit code ${(err as { code?: unknown }).code ?? "unknown"}`);
   }
 
   const cliResult = JSON.parse(stdout);
   if (cliResult.is_error) {
-    throw new Error(`claude -p failed: ${cliResult.result}`);
+    throw cliError(String(cliResult.result));
   }
 
   return { result: String(cliResult.result), costUsd: Number(cliResult.total_cost_usd ?? 0), usage: tokenUsageFrom(cliResult) };

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
-import { parseProfile } from "@/lib/company/profile";
+import { profileForUpdate } from "@/lib/company/profile";
+import { readJsonObject } from "@/lib/api/guards";
 
 const BasicsSchema = z.object({
   name: z.string({ error: "Company name is required" }).trim().min(1, { error: "Company name is required" }).max(100),
@@ -12,12 +13,12 @@ const BasicsSchema = z.object({
 // ponytail: no login check, same as every other dashboard route today.
 // Gate it with the rest once Supabase Auth lands (STEVE_PLAN.md 2.9).
 export async function PUT(request: Request) {
-  const body = await request.json().catch(() => null);
-  const basics = BasicsSchema.safeParse(body ?? {});
+  const body = await readJsonObject(request);
+  const basics = BasicsSchema.safeParse(body);
   if (!basics.success) {
     return NextResponse.json({ error: basics.error.issues.map((i) => i.message).join("; ") }, { status: 400 });
   }
-  const parsed = parseProfile(body?.profile);
+  const parsed = profileForUpdate(body.profile);
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
   const supabase = getSupabase();
@@ -30,14 +31,14 @@ export async function PUT(request: Request) {
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
 
   const before: Record<string, unknown> = { ...business.profile, name: business.name, type: business.type, goal: business.goal };
-  const after: Record<string, unknown> = { ...parsed.profile, ...basics.data };
+  const after: Record<string, unknown> = { ...(parsed.profile ?? business.profile), ...basics.data };
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
     (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
   );
 
   const { error } = await supabase
     .from("businesses")
-    .update({ ...basics.data, profile: parsed.profile })
+    .update(parsed.profile ? { ...basics.data, profile: parsed.profile } : basics.data)
     .eq("id", business.id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 

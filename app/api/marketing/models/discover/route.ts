@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { discoverModels } from "@/lib/marketing/model-discovery";
-import { getPrimaryBusiness } from "@/lib/marketing/workspace";
-import { checkStoredKeyTarget, loadStoredSecret } from "@/lib/agents/stored-secret";
+import { resolveRequestKey } from "@/lib/marketing/request-key";
 
 const DiscoverSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -19,28 +18,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid discovery request" }, { status: 400 });
   }
 
-  let apiKey = parsed.data.api_key ?? "";
-  let endpointUrl = parsed.data.endpoint_url ?? "";
-
-  // No key in the request: use the bot's saved key, but only with the provider and
-  // endpoint it was saved with, so a request can't send the saved key elsewhere.
-  if (!apiKey && parsed.data.bot_id) {
-    const business = await getPrimaryBusiness().catch(() => null);
-    const stored = business ? await loadStoredSecret(business.id, parsed.data.bot_id) : null;
-    if (stored) {
-      const target = checkStoredKeyTarget(stored, parsed.data.provider, endpointUrl);
-      if (!target.ok) {
-        return NextResponse.json({ ok: false, error: target.error }, { status: 400 });
-      }
-      apiKey = stored.apiKey;
-      endpointUrl = target.endpointUrl;
-    }
-  }
+  // A saved key (bot_id) is only sent to its saved endpoint; caller URLs are SSRF-checked.
+  const key = await resolveRequestKey({
+    provider: parsed.data.provider,
+    apiKey: parsed.data.api_key,
+    endpointUrl: parsed.data.endpoint_url,
+    botId: parsed.data.bot_id,
+  });
+  if (!key.ok) return NextResponse.json({ error: key.error }, { status: key.status });
 
   const result = await discoverModels({
     provider: parsed.data.provider,
-    apiKey,
-    endpointUrl,
+    apiKey: key.apiKey,
+    endpointUrl: key.endpointUrl,
     customHeaders: parsed.data.custom_headers,
     forceRefresh: parsed.data.force_refresh,
   });

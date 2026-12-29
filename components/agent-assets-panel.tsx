@@ -64,6 +64,9 @@ const AGENT_OPTIONS = [
   { value: "sales", label: "Sales Agent" },
 ];
 
+// More than this buries the rest of the page.
+const DOCS_SHOWN = 6;
+
 export { attachAssetToAgentChat };
 
 export function AgentAssetsPanel({
@@ -93,6 +96,7 @@ export function AgentAssetsPanel({
   const [media, setMedia] = useState<AssetMedia[]>([]);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showAllDocs, setShowAllDocs] = useState(false);
   const [activeTab, setActiveTab] = useState<"documents" | "media" | "chat">(mode === "media" ? "media" : "documents");
 
   // "Ask agent" on a document or media item opens the Chat tab, which picks the item up.
@@ -246,7 +250,7 @@ export function AgentAssetsPanel({
                   No documents or deliverable files for this filter yet.
                 </p>
               ) : (
-                documents.map((doc) => (
+                (showAllDocs ? documents : documents.slice(0, DOCS_SHOWN)).map((doc) => (
                   <Card key={doc.id} className="border-border/80 bg-card/70">
                     <CardContent className="flex flex-col justify-between gap-3 p-4 text-xs">
                       <div className="min-w-0">
@@ -275,6 +279,11 @@ export function AgentAssetsPanel({
                             {doc.format?.toUpperCase() ?? "Download"}
                           </a>
                         )}
+                        {doc.download_url && doc.format === "md" && (["word", "html"] as const).map((as) => (
+                          <a key={as} href={`${doc.download_url}&as=${as}`} download className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                            {as === "word" ? "Word" : "HTML"}
+                          </a>
+                        ))}
                         {allowAskAgent && (
                           <Button
                             type="button"
@@ -296,6 +305,11 @@ export function AgentAssetsPanel({
                     </CardContent>
                   </Card>
                 ))
+              )}
+              {documents.length > DOCS_SHOWN && (
+                <Button type="button" size="sm" variant="outline" className="col-span-full" onClick={() => setShowAllDocs(!showAllDocs)}>
+                  {showAllDocs ? "Show fewer" : `Show all ${documents.length} documents`}
+                </Button>
               )}
             </div>
           )}

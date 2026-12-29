@@ -1,6 +1,26 @@
 import { getSupabase } from "@/lib/supabase/server";
+import { realDelta } from "@/lib/agents/feedback";
 
 type PredictedEffect = { metric: string; expected_delta: number };
+
+// The metric's real change since `since`, from ingested (non-simulated) snapshots
+// (kpi_snapshots.source, 20261124010000_kpi_source.sql). Null when there is no
+// real before/after pair, or the source column isn't there yet.
+export async function realKpiDelta(businessId: string, metric: string, since: string) {
+  const latest = (side: "lte" | "gt") =>
+    getSupabase()
+      .from("kpi_snapshots")
+      .select("value, ts")
+      .eq("business_id", businessId)
+      .eq("metric", metric)
+      .neq("source", "simulated")
+      [side]("ts", since)
+      .order("ts", { ascending: false })
+      .limit(1);
+  const [before, after] = await Promise.all([latest("lte"), latest("gt")]);
+  if (before.error || after.error) return null;
+  return realDelta([...(before.data ?? []), ...(after.data ?? [])], since);
+}
 
 // ponytail: STEVE_PLAN.md 2.7 MVP simulator — nudges the predicted metric by
 // a fraction of the CEO's own predicted_effect plus noise, instead of a real

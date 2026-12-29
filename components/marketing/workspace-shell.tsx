@@ -23,7 +23,7 @@ export function WorkspaceShell({ data }: { data: MarketingWorkspaceData }) {
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
         <Tabs defaultValue="office" className="w-full">
-          <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 lg:flex lg:w-fit">
+          <TabsList className="grid w-full auto-rows-[2rem] grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4 lg:flex lg:w-fit lg:group-data-horizontal/tabs:h-8">
             <TabsTrigger value="office">Employee Room</TabsTrigger>
             <TabsTrigger value="hierarchy">Employees &amp; Hierarchy</TabsTrigger>
             <TabsTrigger value="planner">Planner &amp; Scheduler</TabsTrigger>
@@ -65,6 +65,7 @@ export function WorkspaceShell({ data }: { data: MarketingWorkspaceData }) {
             <DepartmentSettings
               settings={data.settings}
               claims={data.claims}
+              messagingDrafts={data.messagingDrafts}
               mcpNames={data.mcpServers.map((m) => String(m.name))}
             />
           </TabsContent>

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { resolveAgentChat } from "@/lib/agents/chat";
+import { readJsonObject } from "@/lib/api/guards";
 import { listChatThreads, loadThreadMessages, resumeThread, startNewThread } from "@/lib/agents/chat-threads";
 
 // Chat history for one agent: the threads shown in the history sidebar, one thread's
@@ -18,6 +19,7 @@ export async function GET(request: Request, context: { params: Promise<{ agentKe
   if (threadId) {
     const messages = await loadThreadMessages(business.id, resolved.agentKey, threadId);
     if (!messages) return NextResponse.json({ error: "chat history is not available" }, { status: 503 });
+    if (messages === "not_found") return NextResponse.json({ error: "chat thread not found" }, { status: 404 });
     return NextResponse.json({ messages });
   }
 
@@ -38,7 +40,7 @@ const PostSchema = z.discriminatedUnion("action", [
 
 export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
-  const parsed = PostSchema.safeParse(await request.json().catch(() => ({})));
+  const parsed = PostSchema.safeParse(await readJsonObject(request));
   if (!parsed.success) return NextResponse.json({ error: "action must be new or resume" }, { status: 400 });
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });

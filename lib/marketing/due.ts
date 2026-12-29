@@ -2,6 +2,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { actOnChoice, deptWithMcp } from "@/lib/agents/department";
 import { loadCalendar } from "@/lib/marketing/schedule";
 import { splitSlides } from "@/lib/marketing/creative";
+import { triedAtPlannedTime, type Attempt } from "@/lib/marketing/due-rules";
 
 const PUBLISH_TOOL: Record<string, string> = { social: "publish_social_post", article: "publish_article", newsletter: "send_newsletter" };
 
@@ -29,6 +30,14 @@ export async function queueDuePosts(businessId: string) {
     if (item.kind === "social" && item.channel !== "linkedin") { skip(`no ${item.channel} connector yet, post it by hand`); continue; }
     if (splitSlides(item.body).slides.length) { skip("carousels are posted by hand: save the slide images from the Drafts page"); continue; }
     if (item.gate?.passed === false) { skip(`needs an edit first (${(item.gate.reasons ?? []).join("; ")})`); continue; }
+    const { data: attempts, error: attemptsError } = await supabase
+      .from("events").select("created_at, payload").eq("business_id", businessId).eq("type", "publish_attempt")
+      .eq("payload->>content_id", item.id);
+    if (attemptsError) { skip(`could not check earlier sends: ${attemptsError.message}`); continue; }
+    if (triedAtPlannedTime((attempts ?? []) as Attempt[], item.scheduled_for!)) {
+      skip("already tried at its planned time (a practice run): connect the account, then give it a new time");
+      continue;
+    }
 
     const { data: from } = item.task_id
       ? await supabase.from("tasks").select("objective_id").eq("id", item.task_id).maybeSingle()
@@ -47,7 +56,7 @@ export async function queueDuePosts(businessId: string) {
         objective_id: objectiveId, agent: "marketing", bot_id: "publisher", status: "running",
         description: `Publish the scheduled ${item.kind} "${item.title}" on ${item.channel} [bot:publisher]`,
       })
-      .select("id, agent, description, predicted_effect, bot_id")
+      .select("id, agent, description, predicted_effect, bot_id, objective_id")
       .single();
     if (error || !task) {
       await supabase.from("content_items").update({ status: item.status }).eq("id", item.id);

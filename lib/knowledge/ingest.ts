@@ -111,6 +111,8 @@ async function buildGraphNow(documentId: string): Promise<void> {
     .order("chunk_index", { ascending: true });
   try {
     const graph = await extractGraph({ businessId: doc.business_id, documentId, title: doc.title, scopeKey: doc.scope_key, chunks: chunks ?? [] });
+    // A stale build (document reindexed meanwhile) leaves the status to the fresh build queued behind it.
+    if (graph.stale) return;
     const partial = graph.failedGroups ? `knowledge graph partial: ${graph.failedGroups} section(s) could not be read by the model; reindex to retry` : null;
     await supabase.from("documents").update({ indexed_at: new Date().toISOString(), index_error: partial }).eq("id", documentId);
   } catch (err) {

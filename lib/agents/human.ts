@@ -1,6 +1,7 @@
 import { getSupabase } from "@/lib/supabase/server";
 import { evaluateTask } from "@/lib/agents/evaluator";
 import { notify } from "@/lib/notify";
+import { reportToCeo } from "@/lib/agents/ceo-reports";
 import type { TeamMember } from "@/lib/team";
 
 // After a task for a person is created (by the CEO or the founder): log it and tell them.
@@ -59,6 +60,7 @@ export async function completeHumanTask(taskId: string, outcome: "done" | "block
     type: outcome === "done" ? "human_task_done" : "human_task_blocked",
     payload: { by, note },
   });
+  await reportToCeo(businessId, { id: taskId, agent: "human" }, { ok: outcome === "done", summary: `${by}: ${note || (outcome === "done" ? "done" : "could not be done")}` });
   if (outcome === "done") await evaluateTask(businessId, taskId, "human", "manual", task.predicted_effect);
   return { status: 200, body: { status: outcome } };
 }

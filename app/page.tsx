@@ -49,6 +49,7 @@ import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { SiteHeader } from "@/components/site-header";
 import { KPIS } from "@/lib/kpis/metrics";
+import { destinationLine } from "@/lib/connectors/article-site";
 import { htmlToText } from "@/lib/marketing/seo";
 import { parseProfile, runwayMonths } from "@/lib/company/profile";
 import { Sparkline } from "@/components/sparkline";
@@ -63,6 +64,7 @@ import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { eventSummary } from "@/lib/event-summary";
 
 // For these, a rise is bad news.
 const LOWER_IS_BETTER = new Set<string>([]);
@@ -101,6 +103,9 @@ const EVENT_ICON: Record<string, { icon: LucideIcon; className: string }> = {
   approval_approved: { icon: ThumbsUp, className: "text-success" },
   approval_rejected: { icon: ThumbsDown, className: "text-destructive" },
   business_seeded: { icon: Building2, className: "text-muted-foreground" },
+  ceo_review: { icon: Scale, className: "text-primary" },
+  ceo_review_failed: { icon: AlertTriangle, className: "text-destructive" },
+  department_report_to_ceo: { icon: NotebookPen, className: "text-primary" },
   replan_triggered: { icon: RefreshCw, className: "text-warning" },
   kpi_ingested: { icon: Database, className: "text-teal-600 dark:text-teal-400" },
   company_profile_updated: { icon: Building2, className: "text-primary" },
@@ -400,11 +405,17 @@ export default async function Home() {
                         <p className="text-xs text-muted-foreground">
                           Draft{a.draft.channel ? ` for ${a.draft.channel}` : ""}, exactly as it would go out
                         </p>
+                        {a.tool === "publish_article" && <p className="text-xs font-medium">{destinationLine(process.env, a.draft.seo)}</p>}
                         <p className="font-medium">{a.draft.title}</p>
                         {a.draft.kind === "article" && a.draft.seo && (
                           <p className="text-xs text-muted-foreground">
                             Google shows: <span className="text-foreground">{a.draft.seo.seo_title}</span> · {a.draft.seo.meta_description}{" "}
                             · /{a.draft.seo.slug}
+                          </p>
+                        )}
+                        {a.draft.kind === "article" && typeof a.draft.seo?.geo_score === "number" && (
+                          <p className="text-xs text-muted-foreground">
+                            GEO {a.draft.seo.geo_score}/100 · AEO {a.draft.seo.aeo_score}/100
                           </p>
                         )}
                         <p className="whitespace-pre-wrap">{a.draft.kind === "article" ? htmlToText(a.draft.body) : a.draft.body}</p>
@@ -751,8 +762,13 @@ function EventTable({ events }: { events: Event[] }) {
                     {e.type.replaceAll("_", " ")}
                   </span>
                 </TableCell>
-                <TableCell className="max-w-xs truncate text-muted-foreground">
-                  {JSON.stringify(e.payload)}
+                <TableCell className="max-w-md whitespace-normal text-muted-foreground">
+                  <details>
+                    <summary className="cursor-pointer">{eventSummary(e.payload) || "No details"}</summary>
+                    <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+                      {JSON.stringify(e.payload, null, 2)}
+                    </pre>
+                  </details>
                 </TableCell>
                 <TableCell className="text-muted-foreground">
                   {new Date(e.created_at).toLocaleString()}

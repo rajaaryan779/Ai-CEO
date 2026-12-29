@@ -4,6 +4,8 @@ import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { patchLocalSecretMeta } from "@/lib/agents/local-store";
+import { resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
+import { endpointUrlError, STORED_KEY_ENDPOINT_ERROR, storedKeyEndpointAllowed } from "@/lib/marketing/endpoint-guard";
 
 export async function PATCH(request: Request, context: { params: Promise<{ botId: string }> }) {
   const { botId } = await context.params;
@@ -18,6 +20,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ botId
 
   const { credit_cap_usd, credit_window, ...botFields } = parsed.data;
   const supabase = getSupabase();
+
+  // Same rule as the agent config route: a saved key's endpoint is set with the key
+  // (secret route), never re-pointed here, and never at a private host.
+  if (botFields.endpoint_url) {
+    const ssrf = await endpointUrlError(botFields.endpoint_url);
+    if (ssrf) return NextResponse.json({ error: ssrf }, { status: 400 });
+    const current = await resolveAgentModelConfig(business.id, `marketing:${botId}`);
+    if (current.apiKey && !storedKeyEndpointAllowed(botFields.endpoint_url, current.endpointUrl)) {
+      return NextResponse.json({ error: STORED_KEY_ENDPOINT_ERROR }, { status: 400 });
+    }
+  }
 
   patchLocalSecretMeta(business.id, botId, {
     ...(botFields.model_id !== undefined ? { model_id: botFields.model_id } : {}),

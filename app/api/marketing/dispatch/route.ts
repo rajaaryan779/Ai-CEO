@@ -35,7 +35,13 @@ export async function POST(request: Request) {
     .single();
   if (error || !objective) return NextResponse.json({ error: error?.message ?? "failed to create objective" }, { status: 500 });
 
-  const tasks = await planForObjective(objective.id);
+  let tasks: Awaited<ReturnType<typeof planForObjective>>;
+  try {
+    tasks = await planForObjective(objective.id);
+  } catch (err) {
+    await supabase.from("objectives").delete().eq("id", objective.id);
+    return NextResponse.json({ error: (err as Error).message }, { status: 502 });
+  }
   if (parsed.data.run_now && tasks.length > 0) {
     await start(runObjectiveWorkflow, [objective.id, tasks.map((t) => t.id)]);
   }

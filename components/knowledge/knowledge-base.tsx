@@ -83,7 +83,7 @@ function StatusBadge({ doc }: { doc: KbDocument }) {
       </Badge>
     );
   }
-  if (s === "indexed") return <Badge variant="default">indexed</Badge>;
+  if (s === "indexed") return <Badge className="bg-success/10 text-success">indexed</Badge>;
   return (
     <Badge variant="secondary" className="gap-1">
       <Loader2 className="animate-spin" aria-hidden />
@@ -516,9 +516,13 @@ export function KnowledgeBase({
                         )}
                       </td>
                       <td className="py-2 pr-3">
-                        <Badge variant="secondary" className="uppercase text-[10px]">{d.source_type}</Badge>
+                        {d.source_type ? (
+                          <Badge variant="secondary" className="uppercase text-[10px]">{d.source_type}</Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
                       </td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-xs">{formatBytes(d.size_bytes)}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-xs whitespace-nowrap">{formatBytes(d.size_bytes)}</td>
                       <td className="py-2 pr-3 text-right tabular-nums text-xs">{d.chunk_count ?? 0}</td>
                       <td className="py-2 pr-3 text-right tabular-nums text-xs">{d.entity_count ?? 0}</td>
                       <td className="py-2 pr-3">

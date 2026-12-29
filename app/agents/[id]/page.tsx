@@ -19,6 +19,8 @@ import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { MarketingOffice } from "@/components/marketing-office";
 import { AcceptRecommendationButton } from "@/components/accept-recommendation-button";
+import { CeoConnections } from "@/components/ceo-connections";
+import { CeoDesk } from "@/components/ceo-desk";
 import { RunExecutivesButton } from "@/components/run-executives-button";
 import { formatTokens } from "@/lib/agents/usage";
 
@@ -52,6 +54,10 @@ const TASK_STATUS: Record<string, { label: string; className: string }> = {
 const EVENT_WORDS: Record<string, string> = {
   plan_created: "Made a plan",
   replan_triggered: "Replanned after a miss",
+  ceo_review_started: "Started reading a goal's results",
+  ceo_review: "Reviewed a goal",
+  ceo_review_failed: "Could not review a goal",
+  department_report_to_ceo: "Reported to the CEO",
   tool_chosen: "Picked a tool",
   policy_decision: "Checked the rules",
   tool_result: "Finished a task",
@@ -105,6 +111,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         .select("score, created_at, tasks!inner(agent, objectives!inner(business_id))")
         .eq("tasks.agent", id)
         .eq("tasks.objectives.business_id", business.id)
+        .or("expected_effect->>kind.is.null,expected_effect->>kind.neq.tool_run") // accuracy = predictions only, not pass/fail tool runs
         .order("created_at", { ascending: true }),
       supabase
         .from("events")
@@ -194,21 +201,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
               <p className="text-muted-foreground">{agent.role}</p>
             </div>
             {agent.executive && id !== "ceo" && <RunExecutivesButton />}
-            <AgentAssetsPanel
-          mode="both"
-          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
-          fixedAgentKey={id === "ceo" ? undefined : id}
-          showFilters={id === "ceo" || id === "marketing"}
-          allowAskAgent
-          chat={{
-            agentKey: id,
-            agentName: chatName,
-            canDelegateToBots: id === "marketing",
-            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
-          }}
-        />
-
-        {id === "marketing" && (
+            {id === "marketing" && (
               <RunExecutivesButton
                 endpoint="/api/marketing/review"
                 label="Run weekly review"
@@ -221,6 +214,29 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             {log[0] ? `Last active ${when(log[0].created_at)}.` : "No activity yet."}
           </p>
         </header>
+
+        <AgentCredentialsCard agentKey={id} agentName={chatName} />
+
+        {id === "ceo" && (
+          <>
+            <CeoDesk businessId={business.id} paused={business.status === "paused"} />
+            <CeoConnections businessId={business.id} />
+          </>
+        )}
+
+        <AgentAssetsPanel
+          mode="both"
+          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
+          fixedAgentKey={id === "ceo" ? undefined : id}
+          showFilters={id === "ceo" || id === "marketing"}
+          allowAskAgent
+          chat={{
+            agentKey: id,
+            agentName: chatName,
+            canDelegateToBots: id === "marketing",
+            botOptions: id === "marketing" ? MARKETING_BOTS.map((b) => ({ id: b.id, name: b.name })) : [],
+          }}
+        />
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {id === "ceo" ? (
@@ -253,9 +269,13 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           <Stat label="Model spend" value={`$${spend.toFixed(2)}`} sub={tokens ? `${formatTokens(tokens)} tokens` : undefined} />
         </dl>
 
-        <AgentCredentialsCard agentKey={id} agentName={chatName} />
-
-        {id !== "ceo" && (
+        {id === "ceo" ? (
+          <KnowledgeBase
+            scope="company"
+            title="Company database"
+            description="What the CEO plans from. Every agent reads it too."
+          />
+        ) : (
           <KnowledgeBase
             scope="agent"
             agentKey={id}
@@ -263,14 +283,6 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
             description="Private to this agent, on top of the company database and its department's database."
           />
         )}
-
-        <AgentAssetsPanel
-          mode="both"
-          fixedDepartment={id === "marketing" || id === "sales" ? id : undefined}
-          fixedAgentKey={id === "ceo" ? undefined : id}
-          showFilters={id === "ceo" || id === "marketing"}
-          allowAskAgent
-        />
 
         {id === "marketing" && (
           <MarketingOffice
@@ -343,9 +355,10 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         )}
 
         <div className="grid gap-6 lg:grid-cols-5">
+          {id !== "ceo" && (
           <Card className="lg:col-span-3">
             <CardHeader>
-              <CardTitle className="text-base">{id === "ceo" ? "Tasks it planned for itself" : "Recent tasks"}</CardTitle>
+              <CardTitle className="text-base">Recent tasks</CardTitle>
             </CardHeader>
             <CardContent>
               {(recent ?? []).length ? (
@@ -370,17 +383,16 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
                 </ul>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  {id === "ceo"
-                    ? "The CEO plans work for the departments instead of doing it."
-                    : agent.executive
-                      ? "Executives review the company instead of taking tasks."
-                      : "No tasks yet. Set a goal on the Overview and the CEO will hand this team work."}
+                  {agent.executive
+                    ? "Executives review the company instead of taking tasks."
+                    : "No tasks yet. Set a goal on the Overview and the CEO will hand this team work."}
                 </p>
               )}
             </CardContent>
           </Card>
+          )}
 
-          <Card className="lg:col-span-2">
+          <Card className={id === "ceo" ? "lg:col-span-5" : "lg:col-span-2"}>
             <CardHeader>
               <CardTitle className="text-base">Activity</CardTitle>
             </CardHeader>

@@ -29,8 +29,12 @@ import { AgentChatWorkspace } from "@/components/agent-chat-workspace";
 import { ATTACH_CONTEXT_EVENT } from "@/components/chat-attach";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
+import { IntelMonitorCard } from "@/components/marketing/intel-monitor-card";
+import { BotWorkTab } from "@/components/marketing/bot-work-tab";
+import { TOOL_FORMS } from "@/lib/marketing/tool-forms";
 import { MARKETING_BOTS, type BotModelTier } from "@/lib/marketing/bots";
 import type { MergedMarketingBot } from "@/lib/marketing/workspace";
+import { eventSummary } from "@/lib/event-summary";
 
 const PUBLIC_SET = new Set(["publish_article", "publish_social_post", "send_newsletter", "reply_in_community"]);
 
@@ -66,6 +70,8 @@ const PROVIDER_TO_ADAPTER: Record<SecretProvider, AdapterType> = {
   custom: "custom_http",
 };
 
+const LOGIN_ERROR = /OAuth|log ?in|not authenticated|authentication|session expired|401/i;
+
 type EnvRow = { key: string; value: string };
 
 export function AgentDetailPage({
@@ -77,7 +83,14 @@ export function AgentDetailPage({
 }: {
   bot: MergedMarketingBot;
   allBots: MergedMarketingBot[];
-  events: Array<{ id: string; type: string; agent: string; payload: Record<string, unknown>; created_at: string }>;
+  events: Array<{
+    id: string;
+    type: string;
+    agent: string;
+    payload: Record<string, unknown>;
+    created_at: string;
+    task_id?: string | null;
+  }>;
   businessName: string;
   supervisor: string | null;
 }) {
@@ -152,8 +165,9 @@ export function AgentDetailPage({
   // Handoff Targets
   const [handoffs, setHandoffs] = useState<string[]>(bot.handoff_targets);
 
-  // Tab state ("workspace" | "chat" | "documents" | "media")
-  const [agentTab, setAgentTab] = useState<"workspace" | "chat" | "documents" | "media">("workspace");
+  // Open on the work when the bot has tools to run by hand, else on its settings.
+  const hasWork = bot.defaultTools.some((t) => TOOL_FORMS[t]);
+  const [agentTab, setAgentTab] = useState<"work" | "workspace" | "chat" | "documents" | "media">(hasWork ? "work" : "workspace");
 
   useEffect(() => {
     const switchToChat = () => setAgentTab("chat");
@@ -380,15 +394,24 @@ export function AgentDetailPage({
     router.refresh();
   }
 
-  const botEvents = events.filter((ev) => {
-    const raw = JSON.stringify(ev.payload).toLowerCase();
+  // Only this bot's events: tagged with its id, or belonging to one of its tasks.
+  const botTaskIds = new Set(bot.task_ids);
+  const displayEvents = events.filter((ev) => {
+    const p = ev.payload ?? {};
     return (
-      raw.includes(bot.id) ||
-      raw.includes(bot.display_name.toLowerCase()) ||
-      bot.defaultTools.some((t) => raw.includes(t))
+      p.bot_id === bot.id ||
+      p.to_bot === bot.id ||
+      p.from_bot === bot.id ||
+      (ev.task_id != null && botTaskIds.has(ev.task_id))
     );
   });
-  const displayEvents = botEvents.length > 0 ? botEvents : events.slice(0, 12);
+
+  // Newest first: is the last thing that happened with its model a login failure?
+  const lastModelEvent = displayEvents.find((e) => e.type === "llm_call" || (e.type === "agent_error" && LOGIN_ERROR.test(JSON.stringify(e.payload))));
+  const modelProblem =
+    !bot.api_key_masked && lastModelEvent?.type === "agent_error"
+      ? "The Claude login on this computer has expired. Run \"claude\" in a terminal and use /login, or give this bot its own API key in Settings."
+      : null;
 
   const capNum = Number(creditCap) || 0;
   const spentPct = capNum > 0 ? Math.min(100, Math.round((bot.credit_spent_usd / capNum) * 100)) : 0;
@@ -397,23 +420,23 @@ export function AgentDetailPage({
     <div className="min-h-screen bg-background text-foreground">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-3 sm:flex-nowrap">
             <Link
               href="/departments/marketing"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition hover:text-foreground"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" />
               Marketing Office
             </Link>
             <span
-              className="flex size-10 items-center justify-center rounded-full text-white shadow-sm"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
               style={{ background: bot.color }}
             >
               <Bot className="size-5" />
             </span>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0 basis-full sm:basis-auto">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base font-semibold tracking-tight">{displayName}</h1>
                 <Badge variant="outline" className="text-[11px]">
                   {bot.status}
@@ -423,7 +446,7 @@ export function AgentDetailPage({
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                {businessName} · {bot.deskZone} · {title}
+                {businessName} · {bot.deskZone} · {title} · Runs on {bot.effective_model}
               </p>
             </div>
           </div>
@@ -435,16 +458,32 @@ export function AgentDetailPage({
               </span>
             )}
             {saveError && <span className="text-xs text-destructive">{saveError}</span>}
-            <Button type="button" onClick={handleSaveAll} disabled={saving} className="gap-1.5">
-              <Save className="size-3.5" />
-              {saving ? "Saving..." : "Save Agent Settings"}
-            </Button>
+            {agentTab === "workspace" && (
+              <Button type="button" onClick={handleSaveAll} disabled={saving} className="gap-1.5">
+                <Save className="size-3.5" />
+                {saving ? "Saving..." : "Save Agent Settings"}
+              </Button>
+            )}
           </div>
         </div>
       </header>
 
       <div className="border-b border-border bg-card/40 px-6">
-        <div className="mx-auto flex max-w-7xl items-center gap-2 py-2 text-xs">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto py-2 text-xs">
+          {hasWork && (
+            <button
+              type="button"
+              onClick={() => setAgentTab("work")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors ${
+                agentTab === "work"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              }`}
+            >
+              <Wrench className="size-3.5" />
+              Work
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAgentTab("workspace")}
@@ -455,7 +494,7 @@ export function AgentDetailPage({
             }`}
           >
             <Bot className="size-3.5" />
-            Workspace
+            Settings
           </button>
           <button
             type="button"
@@ -495,6 +534,17 @@ export function AgentDetailPage({
           </button>
         </div>
       </div>
+
+      {agentTab === "work" && (
+        <>
+          <BotWorkTab botId={bot.id} tools={bot.defaultTools} modelProblem={modelProblem} onOpenSettings={() => setAgentTab("workspace")} />
+          {bot.id === "intel" && (
+            <div className="mx-auto max-w-7xl px-4 pb-6 sm:px-6">
+              <IntelMonitorCard />
+            </div>
+          )}
+        </>
+      )}
 
       {agentTab === "chat" && (
         <div className="mx-auto max-w-7xl px-6 py-6">
@@ -620,6 +670,9 @@ export function AgentDetailPage({
                   <option value="openrouter">OpenRouter Gateway</option>
                   <option value="custom_http">Custom Endpoint (OpenAI-Compatible)</option>
                 </select>
+                <span className="text-[11px] text-muted-foreground">
+                  Currently runs on: {bot.effective_model}
+                </span>
               </label>
             </div>
 
@@ -1181,7 +1234,7 @@ export function AgentDetailPage({
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide">Live Runs Log</h2>
             {displayEvents.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                No recent runs logged yet.
+                No runs logged for this agent yet.
               </p>
             ) : (
               <div className="flex max-h-[680px] flex-col gap-2 overflow-y-auto pr-1">
@@ -1195,9 +1248,14 @@ export function AgentDetailPage({
                         {new Date(ev.created_at).toLocaleString()}
                       </span>
                     </div>
-                    <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap font-mono text-[10px] text-muted-foreground">
-                      {JSON.stringify(ev.payload).slice(0, 260)}
-                    </pre>
+                    <details className="mt-1.5 text-[11px] text-muted-foreground">
+                      <summary className="cursor-pointer text-foreground/90">
+                        {eventSummary(ev.payload) || "No details"}
+                      </summary>
+                      <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap font-mono text-[10px]">
+                        {JSON.stringify(ev.payload, null, 2)}
+                      </pre>
+                    </details>
                   </div>
                 ))}
               </div>

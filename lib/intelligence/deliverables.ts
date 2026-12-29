@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DOC_EXTENSION, docFormat, renderDocument, type DocFormat } from "./doc-format.ts";
 
 export type DeliverableFile = {
   filename: string;
@@ -21,76 +22,19 @@ function safeSlug(raw: string): string {
     .slice(0, 64) || "report";
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+const downloadUrl = (filename: string) => `/api/marketing/deliverables?file=${encodeURIComponent(filename)}`;
 
-function markdownToSimpleHtml(title: string, md: string): string {
-  const lines = md.split(/\r?\n/);
-  const body = lines
-    .map((line) => {
-      if (line.startsWith("### ")) return `<h3>${escapeHtml(line.slice(4))}</h3>`;
-      if (line.startsWith("## ")) return `<h2>${escapeHtml(line.slice(3))}</h2>`;
-      if (line.startsWith("# ")) return `<h1>${escapeHtml(line.slice(2))}</h1>`;
-      if (line.startsWith("- ")) return `<li>${escapeHtml(line.slice(2))}</li>`;
-      if (!line.trim()) return "<br/>";
-      return `<p>${escapeHtml(line)}</p>`;
-    })
-    .join("\n");
-
-  return `<!DOCTYPE html>
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
-<head>
-<meta charset="utf-8" />
-<title>${escapeHtml(title)}</title>
-<style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 860px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #18181b; }
-  h1 { border-bottom: 2px solid #dc2626; padding-bottom: 8px; }
-  h2 { margin-top: 28px; color: #b91c1c; }
-  h3 { margin-top: 18px; }
-  li { margin: 4px 0 4px 20px; }
-</style>
-</head>
-<body>
-${body}
-</body>
-</html>`;
-}
-
-export function saveDeliverableFiles(opts: {
-  slug: string;
-  title: string;
-  markdown: string;
-  jsonData?: unknown;
-}): DeliverableFile[] {
+// Saves one file: Markdown, unless the founder named another format.
+export function saveDeliverableFile(opts: { slug: string; title: string; markdown: string; jsonData?: unknown; format?: unknown }): DeliverableFile {
+  const asked = docFormat(opts.format);
+  const format: DocFormat = asked === "json" && opts.jsonData === undefined ? "md" : asked;
+  const content = format === "json" ? JSON.stringify(opts.jsonData, null, 2) : renderDocument(opts.title, opts.markdown, format);
   fs.mkdirSync(DELIVERABLES_DIR, { recursive: true });
-  const base = `${safeSlug(opts.slug)}-${Date.now()}`;
-  const html = markdownToSimpleHtml(opts.title, opts.markdown);
-
-  const specs: Array<{ filename: string; format: DeliverableFile["format"]; content: string }> = [
-    { filename: `${base}.md`, format: "md", content: opts.markdown },
-    { filename: `${base}.html`, format: "html", content: html },
-    { filename: `${base}.doc`, format: "doc", content: html },
-  ];
-  if (opts.jsonData !== undefined) {
-    specs.push({ filename: `${base}.json`, format: "json", content: JSON.stringify(opts.jsonData, null, 2) });
-  }
-
-  return specs.map((spec) => {
-    const fullPath = path.join(DELIVERABLES_DIR, spec.filename);
-    fs.writeFileSync(fullPath, spec.content, "utf8");
-    return {
-      filename: spec.filename,
-      format: spec.format,
-      path: fullPath,
-      download_url: `/api/marketing/deliverables?file=${encodeURIComponent(spec.filename)}`,
-      size_bytes: Buffer.byteLength(spec.content, "utf8"),
-    };
-  });
+  const ext = DOC_EXTENSION[format];
+  const filename = `${safeSlug(opts.slug)}-${Date.now()}.${ext}`;
+  const fullPath = path.join(DELIVERABLES_DIR, filename);
+  fs.writeFileSync(fullPath, content, "utf8");
+  return { filename, format: ext as DeliverableFile["format"], path: fullPath, download_url: downloadUrl(filename), size_bytes: Buffer.byteLength(content, "utf8") };
 }
 
 export function listDeliverables(): DeliverableFile[] {
@@ -106,7 +50,7 @@ export function listDeliverables(): DeliverableFile[] {
         filename,
         format: ext,
         path: fullPath,
-        download_url: `/api/marketing/deliverables?file=${encodeURIComponent(filename)}`,
+        download_url: downloadUrl(filename),
         size_bytes: stat.size,
         modified_at: stat.mtime.toISOString(),
       };
@@ -115,21 +59,26 @@ export function listDeliverables(): DeliverableFile[] {
     .sort((a, b) => b.modified_at.localeCompare(a.modified_at));
 }
 
-export function readDeliverableFile(filename: string): { filename: string; content: Buffer; contentType: string } | null {
+export const CONTENT_TYPE: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  doc: "application/msword; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+};
+
+// as: give a stored Markdown file in another format, without saving a copy.
+export function readDeliverableFile(filename: string, as?: unknown): { filename: string; content: Buffer; contentType: string } | null {
   const safeName = path.basename(filename);
   if (!safeName || safeName !== filename) return null;
   const fullPath = path.join(DELIVERABLES_DIR, safeName);
   if (!fs.existsSync(fullPath)) return null;
-
-  const ext = path.extname(safeName).toLowerCase();
-  const contentType =
-    ext === ".html"
-      ? "text/html; charset=utf-8"
-      : ext === ".doc"
-        ? "application/msword; charset=utf-8"
-        : ext === ".json"
-          ? "application/json; charset=utf-8"
-          : "text/markdown; charset=utf-8";
-
-  return { filename: safeName, content: fs.readFileSync(fullPath), contentType };
+  const content = fs.readFileSync(fullPath);
+  const ext = path.extname(safeName).slice(1).toLowerCase();
+  const format = docFormat(as);
+  if (ext === "md" && (format === "word" || format === "html")) {
+    const text = content.toString("utf8");
+    const base = safeName.slice(0, -3);
+    return { filename: `${base}.${DOC_EXTENSION[format]}`, content: Buffer.from(renderDocument(/^# (.+)$/m.exec(text)?.[1] ?? base, text, format)), contentType: CONTENT_TYPE[DOC_EXTENSION[format]] };
+  }
+  return { filename: safeName, content, contentType: CONTENT_TYPE[ext] ?? CONTENT_TYPE.md };
 }
