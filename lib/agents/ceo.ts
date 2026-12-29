@@ -11,14 +11,16 @@ import { findMember, teamBrief, teamFor, type TeamMember } from "@/lib/team";
 import { announceHumanTask } from "@/lib/agents/human";
 import { campaignBrief } from "@/lib/campaigns/math";
 import { companySituation } from "@/lib/agents/ceo-context";
-import { MARKETING_BOTS } from "@/lib/marketing/bots";
+import { botsForCeo } from "@/lib/marketing/bots";
 
 const DEPARTMENT_LIST = DEPARTMENT_IDS.map((id) => `'${id}' (${departmentDef(id).summary})`).join(", ");
+
+const CEO_BOTS = botsForCeo(process.env);
 
 export const TASK_SHAPE =
   `{"agent": ${[...DEPARTMENT_IDS, "human"].map((id) => `"${id}"`).join("|")}, ` +
   '"assignee": string (only when agent is "human": the team member\'s name), ' +
-  `"bot_id": ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `"${b.id}"`).join("|")} (only when agent is "marketing": the specialist bot), "description": string, ` +
+  `"bot_id": ${CEO_BOTS.map((b) => `"${b.id}"`).join("|")} (only when agent is "marketing": the specialist bot), "description": string, ` +
   '"priority": "low"|"medium"|"high"|"critical", ' +
   '"predicted_effect": {"metric": string, "expected_delta": number, "window_hours": number, "confidence": number (0-1)}}';
 
@@ -32,7 +34,7 @@ const PLAN_SHAPE =
 export const PLAN_GUIDE =
   `These departments exist: ${DEPARTMENT_LIST}. ` +
   "Assign each task to whichever department fits it best; use only the departments the objective " +
-  `actually needs. For a marketing task also pick the specialist bot_id: ${MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => `'${b.id}' (${b.roleSummary})`).join(", ")}. ` +
+  `actually needs. For a marketing task also pick the specialist bot_id: ${CEO_BOTS.map((b) => `'${b.id}' (${b.roleSummary})`).join(", ")}. ` +
   "Competitor, market and customer research goes to 'intel'. " +
   "Use agent \"human\" with a team member's name as assignee only for work that needs a " +
   "person: signing, paying, hiring decisions, calls or meetings, or anything no department's tools can do. " +

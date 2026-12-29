@@ -7,6 +7,7 @@ import { generateJsonForAgent, resolveAgentModelConfig, type ResolvedAgentModel 
 import { evaluateTask } from "@/lib/agents/evaluator";
 import { reportToCeo } from "@/lib/agents/ceo-reports";
 import { lessonsTextFor } from "@/lib/agents/lessons";
+import { afterRunEffects } from "@/lib/agents/after-run";
 import { spendBlockedReason } from "@/lib/policy/budget";
 import { retrieveKnowledge } from "@/lib/knowledge/retrieve";
 import { knowledgePack } from "@/lib/knowledge/cag";
@@ -14,11 +15,13 @@ import { notify } from "@/lib/notify";
 import { supervisorOf, teamFor } from "@/lib/team";
 import { actionSchema } from "@/lib/agents/schemas";
 import { DEPARTMENT_IDS, departmentDef, type ToolFn } from "@/lib/agents/registry";
-import { PUBLIC_TOOLS } from "@/lib/policy/scopes";
+import { PUBLIC_TOOLS, REPORT_ONLY_TOOLS } from "@/lib/policy/scopes";
 import { signOffContext } from "@/lib/policy/expert-review";
 import { signOffProblem } from "@/lib/policy/sign-off";
-import { MARKETING_BOTS, botForTool } from "@/lib/marketing/bots";
+import { MARKETING_BOTS, botForTool, botsForCeo } from "@/lib/marketing/bots";
 import { MAX_HANDOFF_HOPS, handoffHop, pickHandoffTarget, worthHandingOff } from "@/lib/agents/handoff";
+import { connectedSite, sentPostFrom } from "@/lib/connectors/article-site";
+import { publishableText } from "@/lib/marketing/publishable";
 import { botSkill } from "@/lib/marketing/bot-skills";
 import { mcpToolsFor, runMcpTool, type AgentMcpTool } from "@/lib/mcp/agent-tools";
 import { parseMcpToolName } from "@/lib/mcp/names";
@@ -181,7 +184,8 @@ async function reportMarketingCompletion(
   if (!(deptCfg?.auto_handoff ?? true)) return null;
   const saved = Array.isArray(botCfg?.handoff_targets) ? (botCfg.handoff_targets as string[]) : [];
   const targets = saved.length ? saved : (MARKETING_BOTS.find((b) => b.id === fromBot)?.defaultHandoffTargets ?? []);
-  const workable = new Set(MARKETING_BOTS.filter((b) => b.defaultTools.length).map((b) => b.id));
+  // Same rule as the CEO's: the analytics bot only takes work once a Meta account is connected.
+  const workable = new Set<string>(botsForCeo(process.env).map((b) => b.id));
   const disabled = new Set((offBots ?? []).map((b) => String(b.bot_id)));
   const target = pickHandoffTarget(targets, workable, disabled, hop);
   if (!target) return null;
@@ -346,6 +350,17 @@ export async function runDeptTask(taskId: string) {
       const customNote = botCfg?.system_prompt_override?.trim();
       effectiveDescription = `[Assigned Bot: ${botCfg?.display_name ?? botId}${customNote ? ` | Instructions: ${customNote}` : ""}]\n${task.description}`;
     }
+    if (botId === "publisher") {
+      const { data: drafts } = await supabase
+        .from("content_items")
+        .select("id, kind, title, status, site_kind:seo->site_post->>kind, site:seo->site_post->>site, site_status:seo->site_post->>status")
+        .eq("business_id", businessId)
+        .in("kind", ["article", "social", "newsletter", "community_reply"])
+        .or("status.in.(draft,in_review,approved),and(status.eq.published,seo->site_post.not.is.null)")
+        .order("created_at", { ascending: false })
+        .limit(20);
+      effectiveDescription = `${effectiveDescription}\n\n${publishableText(drafts ?? [], connectedSite(process.env))}`;
+    }
     const modelCfg = await resolveAgentModelConfig(businessId, botId ? `marketing:${botId}` : task.agent);
     const action = await chooseAction(runDept, effectiveDescription, lessonsText, companyText, knowledge, async (costUsd, usage) => {
       await supabase.from("events").insert({
@@ -416,6 +431,23 @@ type RunningTask = {
   bot_id?: string | null;
   priority?: string | null;
 };
+
+// After a tool succeeds, straight away or once approved: score the outcome, then
+// report marketing work upwards. See lib/agents/after-run.ts for what is skipped.
+async function completeRun(
+  task: RunningTask,
+  businessId: string,
+  action: DeptAction,
+  toolResult: Awaited<ReturnType<ToolFn>>,
+): Promise<string | null> {
+  const { simulateKpi, shareResult } = afterRunEffects(REPORT_ONLY_TOOLS.has(action.tool), toolResult.data);
+  const fromBot =
+    task.agent === "marketing"
+      ? (typeof task.bot_id === "string" && task.bot_id) || task.description.match(/\[bot:([a-z_]+)\]/)?.[1] || botForTool(action.tool)
+      : null;
+  if (simulateKpi) await evaluateTask(businessId, task.id, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
+  return shareResult ? reportCompletion(businessId, task, fromBot, action, toolResult) : null;
+}
 
 // Everything after the model's choice: record it, check policy (with the MCP
 // permission for a connected tool), then hold, deny or run it.
@@ -511,13 +543,7 @@ export async function actOnChoice(
     payload: toolResult,
   });
 
-  const fromBot =
-    task.agent === "marketing"
-      ? (typeof task.bot_id === "string" && task.bot_id) || task.description.match(/\[bot:([a-z_]+)\]/)?.[1] || botForTool(action.tool)
-      : null;
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
-
-  const handoffTaskId = await reportCompletion(businessId, task, fromBot, action, toolResult);
+  const handoffTaskId = await completeRun(task, businessId, action, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult, handoffTaskId };
@@ -602,17 +628,33 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     .maybeSingle();
   const action = chosenEvent?.payload as DeptAction | undefined;
 
+  if (approved && !action) throw new Error("no recorded tool choice to approve");
+  const loaded = approved ? await deptWithMcp(task.agent, businessId) : null;
+
+  // Only one answer counts: a second click, or a second tab, finds the task already taken.
+  const { data: claimed, error: claimError } = await supabase
+    .from("tasks")
+    .update({ status: "running" })
+    .eq("id", taskId)
+    .eq("status", "needs_approval")
+    .select("id");
+  if (claimError) throw new Error(`could not record the decision: ${claimError.message}`);
+  if (!claimed?.length) throw new Error("this approval was already answered");
+
   // The founder's decision on a held draft is the content review.
   const contentId = action?.params?.content_id;
   if (typeof contentId === "string" && !parseMcpToolName(action!.tool)) {
+    const { data: held } = await supabase.from("content_items").select("seo").eq("id", contentId).eq("business_id", businessId).maybeSingle();
+    // Rejecting an update doesn't take a live article down.
+    const rejected = sentPostFrom(held?.seo)?.status === "publish" ? "published" : "rejected";
     await supabase
       .from("content_items")
-      .update({ status: approved ? "approved" : "rejected" })
+      .update({ status: approved ? "approved" : rejected })
       .eq("id", contentId)
       .eq("business_id", businessId);
   }
 
-  if (!approved) {
+  if (!approved || !action || !loaded) {
     const result = { ok: false, reason: "rejected by human" };
     await supabase.from("tasks").update({ status: "failed", result }).eq("id", taskId);
     await supabase.from("events").insert({
@@ -625,9 +667,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     await reportToCeo(businessId, task, { ok: false, tool: action?.tool, summary: "The founder rejected this action" });
     return { status: "failed" as const, result };
   }
-
-  if (!action) throw new Error("no recorded tool choice to approve");
-  const { dept, mcp } = await deptWithMcp(task.agent, businessId);
+  const { dept, mcp } = loaded;
 
   const fail = async (type: string, payload: Record<string, unknown>, reason: string) => {
     const result = { ok: false, reason };
@@ -672,13 +712,7 @@ export async function resolveApproval(taskId: string, approved: boolean) {
     payload: toolResult,
   });
 
-  const fromBot =
-    task.agent === "marketing"
-      ? (typeof task.bot_id === "string" && task.bot_id) || task.description.match(/\[bot:([a-z_]+)\]/)?.[1] || botForTool(action.tool)
-      : null;
-  await evaluateTask(businessId, taskId, task.agent, action.tool, task.predicted_effect, fromBot, toolResult);
-
-  const handoffTaskId = await reportCompletion(businessId, task, fromBot, action, toolResult);
+  const handoffTaskId = await completeRun(task, businessId, action, toolResult);
 
   await supabase.from("tasks").update({ status: "done", result: toolResult }).eq("id", taskId);
   return { status: "done" as const, result: toolResult, handoffTaskId };
