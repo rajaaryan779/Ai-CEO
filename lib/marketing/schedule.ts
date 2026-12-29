@@ -3,6 +3,8 @@
 import { getSupabase } from "@/lib/supabase/server";
 import { DEFAULT_CHANNEL_CAPS } from "@/lib/marketing/bots";
 import { bookedOn, capFor, isTimeZone, localDay, nextFreeSlot, parseLocal, tagLinks, utmFor, type Booked } from "@/lib/marketing/calendar";
+import { hoursFrom, timingFor } from "@/lib/marketing/best-times";
+import { loadResults } from "@/lib/marketing/draft-history";
 
 export type CalendarItem = {
   id: string; kind: string; channel: string; title: string; body: string; status: string;
@@ -29,6 +31,12 @@ export async function loadCalendar(businessId: string) {
   return { items, timeZone, caps, website: typeof website === "string" ? website : null };
 }
 
+// The hours each capped channel books at, and whether they come from results.
+export async function postingTimes(businessId: string) {
+  const [{ caps, timeZone }, results] = await Promise.all([loadCalendar(businessId), loadResults(businessId)]);
+  return { timeZone, channels: Object.keys(caps).filter((c) => caps[c] > 0).map((c) => timingFor(c, results, timeZone)) };
+}
+
 // What already takes up a slot: planned posts, and ones already out.
 export function bookedFrom(items: CalendarItem[], exceptId?: string): Booked[] {
   return items.flatMap((i) => {
@@ -50,7 +58,8 @@ export async function checkSlot(businessId: string, channel: string, value: stri
   const booked = bookedFrom(items, exceptId);
   const cap = capFor(caps, channel);
   if (bookedOn(booked, channel, localDay(at, timeZone), timeZone) >= cap) {
-    const next = nextFreeSlot({ channel, caps, booked, after: at, timeZone });
+    const hours = hoursFrom(await loadResults(businessId), timeZone, [channel]);
+    const next = nextFreeSlot({ channel, caps, booked, after: at, timeZone, hours });
     return { error: `${channel} is at its limit of ${cap} a day${next ? `; the next free slot is ${formatSlot(next, timeZone)}` : ""}` };
   }
   return { at: at.toISOString() };
@@ -67,6 +76,7 @@ export async function scheduleDrafts(businessId: string, opts: { contentId?: str
   const start = opts.startDate ? parseLocal(opts.startDate, timeZone) : now;
   const after = start > now ? start : now;
   const booked = bookedFrom(items);
+  const hours = hoursFrom(await loadResults(businessId), timeZone, [...new Set(items.map((i) => i.channel))]);
 
   let todo = items.filter((i) => SCHEDULABLE.has(i.kind) && ["draft", "approved"].includes(i.status) && !i.scheduled_for);
   if (opts.contentId) {
@@ -85,7 +95,7 @@ export async function scheduleDrafts(businessId: string, opts: { contentId?: str
       skipped.push({ title: item.title, reason: `needs an edit first (${(item.gate.reasons ?? []).join("; ")})` });
       continue;
     }
-    const slot = nextFreeSlot({ channel: item.channel, caps, booked, after, timeZone });
+    const slot = nextFreeSlot({ channel: item.channel, caps, booked, after, timeZone, hours });
     if (!slot) {
       skipped.push({ title: item.title, reason: `no free ${item.channel} slot in the next 60 days` });
       continue;

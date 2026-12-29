@@ -31,6 +31,15 @@ export async function expireApproval(taskId: string) {
     .select("id");
   if (!updated?.length) return false;
 
+  // A held post goes back to draft, so it can be edited or sent again.
+  const { data: chosen } = await supabase
+    .from("events").select("payload").eq("task_id", taskId).eq("type", "tool_chosen")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const contentId = (chosen?.payload as { params?: { content_id?: unknown } } | undefined)?.params?.content_id;
+  if (typeof contentId === "string") {
+    await supabase.from("content_items").update({ status: "draft" }).eq("id", contentId).eq("business_id", businessId).eq("status", "in_review");
+  }
+
   await supabase.from("events").insert({
     business_id: businessId,
     task_id: taskId,

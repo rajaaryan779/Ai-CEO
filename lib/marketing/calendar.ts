@@ -55,9 +55,11 @@ export function capKey(channel: string) {
 
 export const capFor = (caps: Record<string, number>, channel: string) => caps[capKey(channel)] ?? 1;
 
-// Starting points for a B2B audience, not measured data: replace with the
-// company's own best times once analytics has some.
-const HOURS: Record<string, number[]> = {
+export const localHour = (date: Date, timeZone: string) => Number(parts(date, timeZone).time.slice(0, 2));
+
+// Starting points for a B2B audience, not measured data. best-times.ts replaces
+// them with the company's own hours once enough results are recorded.
+export const PRESET_HOURS: Record<string, number[]> = {
   linkedin: [10, 15],
   x: [9, 17],
   instagram: [12, 18],
@@ -75,8 +77,9 @@ export function bookedOn(booked: Booked[], channel: string, day: string, timeZon
 // The first weekday slot after `after` that keeps the channel under its daily cap.
 export function nextFreeSlot(opts: {
   channel: string; caps: Record<string, number>; booked: Booked[]; after: Date; timeZone: string; days?: number;
+  hours?: Record<string, number[]>;
 }): Date | null {
-  const { channel, caps, booked, after, timeZone, days = 60 } = opts;
+  const { channel, caps, booked, after, timeZone, days = 60, hours = PRESET_HOURS } = opts;
   const cap = capFor(caps, channel);
   if (cap <= 0) return null;
   const first = Date.parse(`${localDay(after, timeZone)}T00:00:00Z`);
@@ -85,7 +88,7 @@ export function nextFreeSlot(opts: {
     if (d.getUTCDay() === 0 || d.getUTCDay() === 6) continue;
     const day = d.toISOString().slice(0, 10);
     if (bookedOn(booked, channel, day, timeZone) >= cap) continue;
-    for (const hour of HOURS[capKey(channel)] ?? [11]) {
+    for (const hour of hours[capKey(channel)] ?? PRESET_HOURS[capKey(channel)] ?? [11]) {
       const slot = parseLocal(`${day}T${String(hour).padStart(2, "0")}:00`, timeZone);
       // Two posts on one channel within the hour compete with each other.
       const clash = booked.some((b) => capKey(b.channel) === capKey(channel) && Math.abs(b.at.getTime() - slot.getTime()) < HOUR);

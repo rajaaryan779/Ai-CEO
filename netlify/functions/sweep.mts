@@ -1,4 +1,5 @@
-// Every 15 minutes (scheduled functions have no public address).
+// Every 15 minutes (scheduled functions have no public address). The background
+// half also queues due posts for the founder's approval.
 import type { Config } from "@netlify/functions";
 
 const sweepSchedule = async () => {
