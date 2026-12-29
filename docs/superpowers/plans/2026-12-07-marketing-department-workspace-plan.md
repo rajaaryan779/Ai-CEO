@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Ember theme & business-agnostic UI:** Use `#09090b` ground, `#dc2626` primary crimson, `#f59e0b` amber for founder attention (`DESIGN.md`), and never hardcode OyeLabs-specific copy in components.
+- **Ember theme & business-agnostic UI:** Use `#09090b` ground, `#dc2626` primary crimson, `#f59e0b` amber for founder attention (`DESIGN.md`), and never hardcode Rivah-specific copy in components.
 - **Numbers come from code, not the model:** All task counts, spend totals, claims counts, and KPIs are computed deterministically in TypeScript/SQL.
 - **Draft -> Policy Gate -> Human Approval -> Publish:** No tool or UI action may bypass `content_items` + `checkPolicy()` for `public: true` actions.
 - **Standalone full-screen route:** `/departments/marketing` must render without the global left sidebar (`lg:pl-60` removed when `[data-standalone]` is present) and without breaking sidebar layout on all other routes.

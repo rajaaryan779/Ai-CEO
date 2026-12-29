@@ -5,10 +5,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SiteHeader } from "@/components/site-header";
 import { AddMcpServerForm, McpServerItem, type McpServerView } from "@/components/mcp-connections";
 import { signedInServers } from "@/lib/mcp/oauth";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
 export default async function ConnectionsPage({ searchParams }: PageProps<"/connections">) {
+  await requirePageSession();
   const { signed_in, oauth_error } = await searchParams;
   const supabase = getSupabase();
   const { data: business } = await supabase

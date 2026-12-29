@@ -58,7 +58,7 @@
 
 **Interfaces:**
 - Consumes: `lib/supabase/server.ts:getSupabase()`, `lib/supabase/admin.ts:getServiceSupabase()`
-- Produces: Running Next.js dev server at `http://localhost:3000` connected to seeded `OyeLabs` database.
+- Produces: Running Next.js dev server at `http://localhost:3000` connected to seeded `Rivah` database.
 
 - [ ] **Step 1: Populate `.env.local` with Supabase URL, anon key, and service-role key**
   Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for project `dgprbkvnnmbshguqjjgf` (or local `npx supabase status`).

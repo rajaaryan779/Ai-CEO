@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { scopeFromParams } from "@/lib/knowledge/core";
 import { reindexDocument } from "@/lib/knowledge/ingest";
+import { guarded } from "@/lib/auth/guard";
 
 // {id} re-indexes one document and answers with its result.
 // {scope, department?, agent_key?} re-indexes every document in that scope, and
@@ -19,7 +20,7 @@ const BodySchema = z.union([
   }),
 ]);
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = BodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "send {id}, {scope, department?, agent_key?} or {all:true}" }, { status: 400 });
   const business = await getPrimaryBusiness();
@@ -64,3 +65,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ queued: ids.length, ids });
 }
+
+export const POST = guarded(handlePost);

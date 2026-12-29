@@ -164,7 +164,7 @@ sequenceDiagram
     {
       "event_name": "Lead",
       "event_time": 1796548200,
-      "event_source_url": "https://oyelabs.com/demo",
+      "event_source_url": "https://rivah.example/demo",
       "action_source": "website",
       "event_id": "lead_a1b2c3d4_1796548200",
       "user_data": {

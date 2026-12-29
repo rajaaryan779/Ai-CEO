@@ -14,6 +14,7 @@ import {
   ExpertReviewerToggle,
   RemoveMemberButton,
 } from "@/components/team-forms";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ const deptName = (id: string) =>
   (DEPARTMENT_IDS as string[]).includes(id) ? departmentDef(id as (typeof DEPARTMENT_IDS)[number]).name : id;
 
 export default async function TeamPage() {
+  await requirePageSession();
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")

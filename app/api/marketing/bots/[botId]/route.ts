@@ -6,8 +6,9 @@ import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { patchLocalSecretMeta } from "@/lib/agents/local-store";
 import { resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
 import { endpointUrlError, STORED_KEY_ENDPOINT_ERROR, storedKeyEndpointAllowed } from "@/lib/marketing/endpoint-guard";
+import { guarded } from "@/lib/auth/guard";
 
-export async function PATCH(request: Request, context: { params: Promise<{ botId: string }> }) {
+async function handlePatch(request: Request, context: { params: Promise<{ botId: string }> }) {
   const { botId } = await context.params;
   const def = MARKETING_BOTS.find((b) => b.id === botId);
   if (!def) return NextResponse.json({ error: "unknown marketing bot" }, { status: 404 });
@@ -98,3 +99,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ botId
 
   return NextResponse.json({ bot: data });
 }
+
+export const PATCH = guarded(handlePatch);

@@ -7,6 +7,7 @@ import { normalizeSecretLookupKey } from "@/lib/agents/llm-adapter";
 import { discoverModels } from "@/lib/marketing/model-discovery";
 import { deleteLocalSecret, setLocalSecret } from "@/lib/agents/local-store";
 import { endpointUrlError } from "@/lib/marketing/endpoint-guard";
+import { guarded } from "@/lib/auth/guard";
 
 const SecretUpsertSchema = z.object({
   provider: z.enum(["anthropic", "openai", "openrouter", "gemini", "nvidia", "deepseek", "custom"]).default("anthropic"),
@@ -27,7 +28,7 @@ function formatSupabaseSecretError(message: string): string {
   return message;
 }
 
-export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const parsed = SecretUpsertSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
@@ -116,7 +117,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
   });
 }
 
-export async function DELETE(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handleDelete(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -134,3 +135,6 @@ export async function DELETE(_request: Request, context: { params: Promise<{ age
   }
   return NextResponse.json({ deleted: true });
 }
+
+export const POST = guarded(handlePost);
+export const DELETE = guarded(handleDelete);

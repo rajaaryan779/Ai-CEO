@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { isUuid } from "@/lib/api/guards";
-import { ceoReviewWorkflow } from "@/workflows/task-run";
+import { guarded } from "@/lib/auth/guard";
 
 // The founder asks the CEO to review a goal now, even if some of its tasks are still waiting.
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { data: objective } = isUuid(id)
     ? await getSupabase().from("objectives").select("status, businesses(status), tasks(status)").eq("id", id).maybeSingle()
@@ -22,6 +22,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // Optional: the founder's answer to the CEO's question.
   const body = (await request.json().catch(() => null)) as { note?: unknown } | null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 2000) : "";
-  await start(ceoReviewWorkflow, [id, note]);
+  await enqueue({ kind: "ceo_review", objectiveId: id, note });
   return NextResponse.json({ started: true });
 }
+
+export const POST = guarded(handlePost);

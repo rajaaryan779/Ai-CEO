@@ -7,6 +7,7 @@ import { normalizeSecretLookupKey, resolveAgentModelConfig } from "@/lib/agents/
 import { endpointUrlError, STORED_KEY_ENDPOINT_ERROR, storedKeyEndpointAllowed } from "@/lib/marketing/endpoint-guard";
 import { getLocalSecret, patchLocalSecretMeta } from "@/lib/agents/local-store";
 import { BotConfigPatchSchema } from "@/lib/marketing/schemas";
+import { guarded } from "@/lib/auth/guard";
 
 type SecretMeta = { provider: string; api_key_masked: string; endpoint_url: string | null };
 
@@ -33,7 +34,7 @@ async function loadSecretMeta(businessId: string, lookupId: string): Promise<Sec
   return local ? { provider: local.provider, api_key_masked: local.api_key_masked, endpoint_url: local.endpoint_url } : null;
 }
 
-export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handleGet(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -68,7 +69,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
   });
 }
 
-export async function PATCH(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handlePatch(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const parsed = BotConfigPatchSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
@@ -144,3 +145,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ agent
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ config: data });
 }
+
+export const GET = guarded(handleGet);
+export const PATCH = guarded(handlePatch);

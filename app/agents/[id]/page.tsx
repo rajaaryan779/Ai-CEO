@@ -23,6 +23,7 @@ import { CeoConnections } from "@/components/ceo-connections";
 import { CeoDesk } from "@/components/ceo-desk";
 import { RunExecutivesButton } from "@/components/run-executives-button";
 import { formatTokens } from "@/lib/agents/usage";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
@@ -83,6 +84,7 @@ const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export default async function AgentPage(props: PageProps<"/agents/[id]">) {
+  await requirePageSession();
   const { id } = await props.params;
   const agent = ROSTER.find((a) => a.id === id);
   if (!agent) notFound();

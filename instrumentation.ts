@@ -8,5 +8,23 @@ export async function register() {
     const start = () => void searxngReady().catch((err) => console.warn("[searxng]", err));
     if (process.env.NODE_ENV === "development") setTimeout(start, 90_000).unref();
     else start();
+
+    // Netlify calls the sweep on a schedule; anywhere else this process does. JOBS_SWEEP=0 turns it off.
+    const { isServerless } = await import("@/lib/jobs/secret");
+    if (!isServerless() && process.env.JOBS_SWEEP !== "0") {
+      let running = false;
+      setInterval(async () => {
+        if (running) return;
+        running = true;
+        try {
+          const { sweep } = await import("@/lib/jobs/sweep");
+          await sweep();
+        } catch (err) {
+          console.warn("[sweep]", (err as Error).message);
+        } finally {
+          running = false;
+        }
+      }, 15 * 60_000).unref();
+    }
   }
 }

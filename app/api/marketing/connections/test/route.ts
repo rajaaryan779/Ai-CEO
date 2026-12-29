@@ -14,6 +14,8 @@ import {
   SECRET_CONFIG_KEYS,
   validateConnectorConfig,
 } from "@/lib/marketing/connector-schemas";
+import { guarded } from "@/lib/auth/guard";
+import { guardedFetch } from "@/lib/net/outbound";
 
 const TestConnectionSchema = z.object({
   platform: z.string().trim().min(1).max(60),
@@ -40,7 +42,7 @@ async function verifyLivePlatform(platform: string, cfg: Record<string, string>)
       return { ok: false, detail: "WordPress Site URL must be a public https:// URL." };
     }
     const token = Buffer.from(`${cfg.username}:${cfg.application_password}`).toString("base64");
-    const res = await fetch(`${cfg.site_url}/wp-json/wp/v2/users/me`, {
+    const res = await guardedFetch(`${cfg.site_url}/wp-json/wp/v2/users/me`, {
       method: "GET",
       headers: { Authorization: `Basic ${token}`, Accept: "application/json" },
       signal: timeout,
@@ -148,7 +150,7 @@ async function verifyLivePlatform(platform: string, cfg: Record<string, string>)
       timestamp: new Date().toISOString(),
     });
     const sig = createHmac("sha256", cfg.hmac_secret).update(payload).digest("hex");
-    const res = await fetch(cfg.endpoint_url, {
+    const res = await guardedFetch(cfg.endpoint_url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -174,7 +176,7 @@ async function verifyLivePlatform(platform: string, cfg: Record<string, string>)
   };
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = TestConnectionSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid request" }, { status: 400 });
@@ -303,3 +305,5 @@ export async function POST(request: Request) {
       : null,
   });
 }
+
+export const POST = guarded(handlePost);

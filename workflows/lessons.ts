@@ -1,7 +1,6 @@
 import { distillLessons } from "@/lib/agents/lessons";
 
 async function distillStep() {
-  "use step";
   try {
     return await distillLessons();
   } catch (err) {
@@ -13,6 +12,5 @@ async function distillStep() {
 }
 
 export async function distillLessonsWorkflow() {
-  "use workflow";
   return distillStep();
 }

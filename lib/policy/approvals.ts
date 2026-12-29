@@ -49,19 +49,7 @@ export async function expireApproval(taskId: string) {
   return true;
 }
 
-// When the timer for a freshly held task should fire.
-export async function approvalDeadline(taskId: string) {
-  const { data: task } = await getSupabase()
-    .from("tasks")
-    .select("objectives!inner(business_id)")
-    .eq("id", taskId)
-    .single();
-  const businessId = (task?.objectives as unknown as { business_id: string } | undefined)?.business_id;
-  const ttl = businessId ? await ttlFor(businessId) : 48;
-  return new Date(Date.now() + ttl * HOUR);
-}
-
-// Catch-up for tasks held before the timer existed, or whose timer was lost.
+// Expires every held action past the time limit and returns the ids of those tasks.
 // Age counts from the policy decision that held the task.
 export async function expireOverdueApprovals(businessId: string) {
   const supabase = getSupabase();
@@ -71,7 +59,7 @@ export async function expireOverdueApprovals(businessId: string) {
     .select("id, created_at, objectives!inner(business_id)")
     .eq("objectives.business_id", businessId)
     .eq("status", "needs_approval");
-  if (!pending?.length) return 0;
+  if (!pending?.length) return [];
 
   const { data: holds } = await supabase
     .from("events")
@@ -83,10 +71,10 @@ export async function expireOverdueApprovals(businessId: string) {
     .eq("type", "policy_decision")
     .order("created_at", { ascending: false });
 
-  let expired = 0;
+  const expired: string[] = [];
   for (const t of pending) {
     const heldAt = holds?.find((h) => h.task_id === t.id)?.created_at ?? t.created_at;
-    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) expired++;
+    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) expired.push(t.id as string);
   }
   return expired;
 }

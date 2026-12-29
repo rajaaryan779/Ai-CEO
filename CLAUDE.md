@@ -20,7 +20,7 @@ founder's goal -> CEO plans -> tasks to Marketing / Sales / a person
 
 - **CEO**: plans and reviews, never acts directly. Its page is `/agents/ceo`.
 - **CFO, COO, Chief of Staff**: advise with reports, no tools. Work given to them becomes a CEO plan.
-- **Marketing**: six bots. `intel`, `seo`, `creative` and `publisher` have tools; `scheduler` and `analytics` have none yet, so the CEO cannot assign them tasks.
+- **Marketing**: six bots. all have tools. The CEO can give `analytics` work only once a Meta Ads account is connected.
 - **Sales**: contacts, lead scoring, deals, outreach drafts.
 - **Human**: tasks only a person can do.
 
@@ -32,7 +32,8 @@ founder's goal -> CEO plans -> tasks to Marketing / Sales / a person
 | How the CEO plans | `lib/agents/ceo.ts` |
 | How the CEO reviews and closes goals | `lib/agents/ceo-review.ts`; the rules are in `lib/agents/ceo-loop.ts` |
 | What the CEO knows about the company | `lib/agents/ceo-context.ts` |
-| The order tasks and reviews run in | `workflows/task-run.ts` |
+| The order tasks and reviews run in | `workflows/task-run.ts`, started through `lib/jobs/` |
+| Sign-in | `lib/auth/`, `proxy.ts` ([`docs/security.md`](docs/security.md)) |
 | The CEO's page | `app/agents/[id]/page.tsx`, `components/ceo-*.tsx` |
 | Agent chat | `lib/agents/chat.ts`, `app/api/agents/[agentKey]/chat/route.ts` |
 | AI providers, keys and models | `lib/agents/llm-adapter.ts`, `lib/marketing/model-discovery.ts` |
@@ -44,12 +45,16 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 ## How to work here
 
 1. **Find code with the graph first**: `graphify-out/GRAPH_REPORT.md`, then `graphify query "<question>"` or `graphify explain "<symbol>"`.
-2. **Run the app**: `npm run dev`, or the `ai-ceo-dev` entry in `.claude/launch.json` (a local file, not in git). It serves http://localhost:3000.
-3. **Check after edits**: `npx tsc --noEmit`, `npm run lint`, the nearby `node lib/**/*.check.mjs` scripts, then `npm run build`.
+2. **Run the app**: `npm run dev`, or the `ai-ceo-dev` entry in `.claude/launch.json`. It serves http://localhost:3000 and asks you to sign in.
+3. **Check after edits**: `npx tsc --noEmit`, `npm run lint`, `npm test` (or the nearby `node lib/**/*.check.mjs` scripts), then `npm run build`.
 4. **Then run** `graphify update .` and update this file or `AGENTS.md` if what they say has changed.
 
 ## Traps
 
+- **Sign-in** needs `SESSION_SECRET` and `ALLOWED_EMAILS` in `.env.local`, plus an account with that email in Supabase Authentication. New pages call `requirePageSession()`; new route handlers are exported as `guarded(handler)`.
+- **`20261227000000_lock_down.sql`** stops the public database key from reading anything. Code from before the sign-in merge (branch `Sriram`) stops working once it is applied.
+- **Restarting the server** ends any agent work that is running; that task stays `running`.
+- **API-key calls count towards the $5 daily spend cap** at estimated prices (`lib/agents/pricing.ts`), even on a free key.
 - **An agent's model**: its own saved key if it has one, otherwise the `claude` CLI login on this computer. Agent calls must go through `generateJsonForAgent` / `generateTextForAgent` with `resolveAgentModelConfig`; calling `claude-cli.ts` directly ignores the agent's key.
 - **Prompts and schemas** in `lib/agents/` must parse with Zod on both paths, provider API and CLI.
 - **"Failed to authenticate"** from agents means the CLI login expired: the user runs `claude` in a terminal and signs in.
@@ -60,7 +65,7 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 - **This computer is slow** (slow F drive, little free memory). A page's first load can take minutes, and editing files while the dev server is up triggers long recompiles. Run the type check, lint and build one at a time.
 - **Secrets** live in `.env.local`, `.local-data/` and the `bot_secrets` table. Never print or commit them.
 
-## Status (2026-12-23, update when it changes)
+## Status (2026-12-29, update when it changes)
 
 - The CEO loop works end to end with a real model: an SEO audit goal was planned, run, retried after a failure, reviewed and closed.
 - Keys saved: CEO, SEO Bot and Intelligence Bot (all NVIDIA). Sales, the executives and the other Marketing bots still need a key or the CLI login.

@@ -4,8 +4,9 @@ import { normalizeKnowledgeScope } from "@/lib/marketing/rag";
 import { deleteDocument, ingestDocument } from "@/lib/knowledge/ingest";
 import { DepartmentUploadSchema } from "@/lib/marketing/schemas";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const query = (searchParams.get("q") ?? "").trim();
   const scope = normalizeKnowledgeScope(searchParams.get("scope"));
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = DepartmentUploadSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid document" }, { status: 400 });
 
@@ -82,7 +83,7 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE(request: Request) {
+async function handleDelete(request: Request) {
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
@@ -97,3 +98,7 @@ export async function DELETE(request: Request) {
   }
   return NextResponse.json({ ok: true });
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);
+export const DELETE = guarded(handleDelete);

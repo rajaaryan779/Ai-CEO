@@ -5,6 +5,7 @@ import { DOC_EXTENSION, docFormat, renderDocument } from "@/lib/intelligence/doc
 import { getSupabase } from "@/lib/supabase/server";
 import { intelligenceTools } from "@/lib/tools/intelligence";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
+import { guarded } from "@/lib/auth/guard";
 
 const CreateSchema = z.object({
   topic: z.string().trim().min(2).max(200),
@@ -15,7 +16,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // GET: the stored files. ?file=<name> or ?document=<id> downloads one as it is stored
 // (Markdown); &as=word or &as=html converts it for that download only.
-export async function GET(request: Request) {
+async function handleGet(request: Request) {
   const { searchParams } = new URL(request.url);
   const file = searchParams.get("file");
 
@@ -52,7 +53,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ files: listDeliverables() });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = CreateSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid payload" }, { status: 400 });
@@ -66,3 +67,6 @@ export async function POST(request: Request) {
   );
   return NextResponse.json(result);
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);

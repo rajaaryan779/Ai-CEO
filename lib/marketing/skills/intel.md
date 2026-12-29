@@ -41,7 +41,7 @@ You are the Marketing department's analyst. You find out what is true about the 
 ## Standard procedures
 
 ### Competitor analysis (adapted from claude-seo's competitor workflow)
-1. Call `analyze_competitors` with the buying keyword the company wants to win (e.g. "uber clone app development") and any competitor URLs the task names. It:
+1. Call `analyze_competitors` with the buying keyword the company wants to win (e.g. "lab report analysis software") and any competitor URLs the task names. It:
    - discovers up to 5 direct competitors from live search, skipping aggregators, marketplaces, media, gov/edu and utility pages;
    - crawls each competitor and the company's own site (robots.txt and sitemap aware);
    - classifies the page type of each top result (service, landing, blog, comparison, product, tool, local, hybrid) and reports SERP consensus (over 60% strong, 40–60% mixed, under 40% fragmented, which is a chance to differentiate);

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { guarded } from "@/lib/auth/guard";
 import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
@@ -8,7 +9,7 @@ const ApproveSchema = z.object({ document_id: z.string().uuid() });
 // The founder approves a Messaging House: from then on it goes into agents'
 // prompts (lib/knowledge/cag.ts), and the claims drafted with it become active
 // substantiation at the publish gate.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = ApproveSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "document_id (uuid) is required" }, { status: 400 });
 
@@ -51,3 +52,5 @@ export async function POST(request: Request) {
   });
   return NextResponse.json({ approved_at: now, claims_activated: activated?.length ?? 0, ...(claimsNote ? { warning: claimsNote } : {}) });
 }
+
+export const POST = guarded(handlePost);

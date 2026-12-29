@@ -1,7 +1,7 @@
 import { getOrCreateDirectObjective } from "@/lib/agents/direct-objective";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { normalizeChatReply, resolveAgentChat, withoutToolRefusals } from "@/lib/agents/chat";
@@ -29,7 +29,7 @@ import { knowledgePack } from "@/lib/knowledge/cag";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
 import { isPublicHttpsUrl } from "@/lib/marketing/seo";
 import { spendBlockedReason } from "@/lib/policy/budget";
-import { runObjectiveWorkflow, runSingleTaskWorkflow } from "@/workflows/task-run";
+import { guarded } from "@/lib/auth/guard";
 
 const PostSchema = z.object({
   message: z.string().trim().min(1, "Message is required").max(4000),
@@ -41,7 +41,7 @@ const PostSchema = z.object({
   stream: z.boolean().default(false),
 });
 
-export async function GET(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handleGet(_request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -105,7 +105,7 @@ export async function GET(_request: Request, context: { params: Promise<{ agentK
   });
 }
 
-export async function POST(request: Request, context: { params: Promise<{ agentKey: string }> }) {
+async function handlePost(request: Request, context: { params: Promise<{ agentKey: string }> }) {
   const { agentKey } = await context.params;
   const parsed = PostSchema.safeParse(await readJsonObject(request));
   if (!parsed.success) {
@@ -234,7 +234,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
       }
 
       if (runNow && tasks.length > 0) {
-        await start(runObjectiveWorkflow, [objective.id, tasks.map((t) => t.id)]);
+        await enqueue({ kind: "objective", objectiveId: objective.id, taskIds: tasks.map((t) => t.id) });
       }
 
       const { data: assistantMsg } = await supabase
@@ -301,7 +301,7 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
 
     if (runNow) {
       try {
-        await start(runSingleTaskWorkflow, [task.id]);
+        await enqueue({ kind: "task", taskId: task.id });
       } catch (wfErr) {
         console.warn("[chat delegate] workflow start error:", wfErr);
       }
@@ -590,3 +590,6 @@ export async function POST(request: Request, context: { params: Promise<{ agentK
     activeSession: sessionMeta,
   });
 }
+
+export const GET = guarded(handleGet);
+export const POST = guarded(handlePost);

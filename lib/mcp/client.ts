@@ -7,6 +7,8 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { storedProvider } from "@/lib/mcp/oauth";
+import { isMcpEnvName } from "@/lib/mcp/env-names";
+import { guardedFetch } from "@/lib/net/outbound";
 
 export type McpServer = {
   id: string;
@@ -29,10 +31,10 @@ const TIMEOUT_MS = 20_000;
 // Header name -> value, from the env var names saved on the server.
 function headersFor(s: McpServer) {
   const h: Record<string, string> = {};
-  const token = s.token_env ? process.env[s.token_env] : undefined;
+  const token = s.token_env && isMcpEnvName(s.token_env) ? process.env[s.token_env] : undefined;
   if (token) h.Authorization = `Bearer ${token}`;
   for (const [name, env] of Object.entries(s.headers ?? {})) {
-    const v = process.env[env];
+    const v = isMcpEnvName(env) ? process.env[env] : undefined;
     if (v) h[name] = v;
   }
   return h;
@@ -41,7 +43,7 @@ function headersFor(s: McpServer) {
 function envFor(s: McpServer) {
   const env: Record<string, string> = {};
   for (const name of s.env_vars ?? []) {
-    const v = process.env[name];
+    const v = isMcpEnvName(name) ? process.env[name] : undefined;
     if (v !== undefined) env[name] = v;
   }
   return env;
@@ -75,13 +77,13 @@ async function withClient<T>(s: McpServer, fn: (c: Client, opts: { signal: Abort
       // Never signed in: say so, instead of the SDK falling into a machine-to-machine flow.
       if (authProvider && !authProvider.tokens()) throw new UnauthorizedError();
       try {
-        await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers }, authProvider }), opts);
+        await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers }, authProvider, fetch: guardedFetch }), opts);
       } catch (first) {
         if (first instanceof UnauthorizedError) throw first;
         // Older servers only speak HTTP+SSE.
         await client.close().catch(() => {});
         client = new Client(INFO);
-        await client.connect(new SSEClientTransport(url, { requestInit: { headers }, authProvider }), opts).catch(() => {
+        await client.connect(new SSEClientTransport(url, { requestInit: { headers }, authProvider, fetch: guardedFetch }), opts).catch(() => {
           throw first;
         });
       }

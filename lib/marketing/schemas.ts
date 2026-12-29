@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { isTimeZone } from "./calendar";
 
 export const DepartmentSettingsPatchSchema = z.object({
-  timezone: z.string().trim().min(1).max(64).optional(),
+  timezone: z.string().trim().min(1).max(64).refine(isTimeZone, "use a time zone name such as Asia/Kolkata").optional(),
   daily_spend_cap_usd: z.coerce.number().min(0).max(100_000).optional(),
   ad_daily_cap_usd: z.coerce.number().min(0).max(1_000_000).optional(),
   auto_route: z.boolean().optional(),

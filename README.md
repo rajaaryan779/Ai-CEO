@@ -79,7 +79,7 @@ falls back to keyless engines. Details in [`docs/intelligence-bot.md`](docs/inte
 
 `npx supabase db reset` is also how you get back to a clean demo state at any
 point — it wipes all tasks/events/lessons and reseeds the one business
-(OyeLabs, from oyelabs.com) with 14 days of sample KPI history and five sample leads.
+(Rivah, from its public website and LinkedIn page) with no sample KPIs or leads: add real ones on the Data and Pipeline pages.
 
 ## Project layout
 
@@ -123,9 +123,9 @@ supabase/migrations/   Schema migrations + seed.sql
   (~30–80s, real token cost against your Claude account). A 4-task objective
   takes a few minutes end to end. There's a $5/day cost cap
   (`lib/policy/budget.ts`) that stops new planning/task runs once hit.
-- **Single business, no auth**: one seeded business, no login, no
-  multi-tenancy — intentional for a demo-scale build (see the `ponytail:`
-  comment in the schema migration for the upgrade path).
+- **Single business**: one seeded business and no roles; everyone on the
+  sign-in list has full rights. See [`docs/security.md`](docs/security.md) and
+  [`docs/hosting-netlify.md`](docs/hosting-netlify.md).
 - **Lessons are heuristic, not LLM-distilled**: to avoid doubling the LLM
   calls per task, a lesson's text is templated from the prediction-vs-actual
   score rather than written by a second agent call (see
@@ -206,7 +206,7 @@ supabase/migrations/   Schema migrations + seed.sql
   pricing, site changes, news, community and hiring signals from live web
   search and crawling, saves its findings to the Marketing knowledge base and
   writes downloadable reports. See [`docs/intelligence-bot.md`](docs/intelligence-bot.md).
-- **SEO** (Marketing) — search is OyeLabs' main lead source. `draft_seo_article`
+- **SEO** (Marketing) — search is the main lead source to grow. `draft_seo_article`
   writes a buying-intent article for a keyword with an SEO title, meta
   description and slug; code strips unsafe HTML and always ends it with a call
   to action to the product page and a discovery call. `plan_seo_refresh` reads

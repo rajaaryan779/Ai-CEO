@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { start } from "workflow/api";
+import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { MARKETING_BOTS } from "@/lib/marketing/bots";
@@ -8,7 +8,7 @@ import { botScopeFor } from "@/lib/agents/department";
 import { getOrCreateDirectObjective } from "@/lib/agents/direct-objective";
 import { parseProfile } from "@/lib/company/profile";
 import { readJsonObject } from "@/lib/api/guards";
-import { runChosenToolWorkflow } from "@/workflows/task-run";
+import { guarded } from "@/lib/auth/guard";
 
 // Run one of a bot's tools by hand, and read the results.
 // GET: recent runs and what is set up. GET ?task=<id>: one full result. POST {tool, params}: start a run.
@@ -42,7 +42,7 @@ async function seoScores(businessId: string, host: string | null) {
   });
 }
 
-export async function GET(request: Request, context: Ctx) {
+async function handleGet(request: Request, context: Ctx) {
   const { botId } = await context.params;
   const business = await getPrimaryBusiness();
   if (!business) return NextResponse.json({ error: "no business seeded" }, { status: 400 });
@@ -96,7 +96,7 @@ export async function GET(request: Request, context: Ctx) {
   });
 }
 
-export async function POST(request: Request, context: Ctx) {
+async function handlePost(request: Request, context: Ctx) {
   const { botId } = await context.params;
   const body = await readJsonObject(request);
   const tool = typeof body.tool === "string" ? body.tool : "";
@@ -120,7 +120,7 @@ export async function POST(request: Request, context: Ctx) {
     .single();
   if (error || !task) return NextResponse.json({ error: error?.message ?? "could not start the run" }, { status: 500 });
   try {
-    await start(runChosenToolWorkflow, [task.id, { tool, params }]);
+    await enqueue({ kind: "chosen_tool", taskId: task.id as string, tool, params });
   } catch (err) {
     const reason = `could not start: ${err instanceof Error ? err.message : String(err)}`;
     await getSupabase().from("tasks").update({ status: "failed", result: { ok: false, reason } }).eq("id", task.id);
@@ -128,3 +128,7 @@ export async function POST(request: Request, context: Ctx) {
   }
   return NextResponse.json({ task });
 }
+
+export const GET = guarded(handleGet);
+
+export const POST = guarded(handlePost);

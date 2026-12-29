@@ -94,7 +94,7 @@ export function DepartmentHeader({ data }: { data: MarketingWorkspaceData }) {
             <input
               value={goalText}
               onChange={(e) => setGoalText(e.target.value)}
-              placeholder="e.g. Research Uber clone competitors, write 1 GEO article, and schedule 2 LinkedIn posts"
+              placeholder="e.g. Research competitors, write 1 article, and schedule 2 LinkedIn posts"
               className="flex-1 rounded-lg border border-border bg-card px-3 py-1.5 text-sm outline-none focus:border-primary"
             />
             <div className="flex items-center gap-2">

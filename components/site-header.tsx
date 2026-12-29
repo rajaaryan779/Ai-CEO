@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bot, BookOpen, Building2, Columns3, Database, LayoutDashboard, Megaphone, Plug, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { Bot, BookOpen, Building2, Columns3, Database, FileText, LayoutDashboard, Megaphone, Plug, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { PulseDot } from "@/components/pulse-dot";
 import { PauseToggle } from "@/components/pause-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -8,6 +8,7 @@ const NAV: readonly { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/company", label: "Company", icon: Building2 },
   { href: "/knowledge", label: "Knowledge", icon: BookOpen },
+  { href: "/drafts", label: "Drafts", icon: FileText },
   { href: "/agents", label: "Agents", icon: Bot },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/pipeline", label: "Pipeline", icon: Columns3 },
@@ -57,6 +58,16 @@ function Status({ paused }: { paused: boolean }) {
   );
 }
 
+function SignOut() {
+  return (
+    <form method="post" action="/api/auth/logout">
+      <button type="submit" className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+        Sign out
+      </button>
+    </form>
+  );
+}
+
 // Desktop: a fixed left sidebar (the layout pads the page by its width).
 // Phone and tablet: a sticky top bar whose nav scrolls sideways.
 export function SiteHeader({ paused, current }: { paused: boolean; current: string }) {
@@ -97,6 +108,7 @@ export function SiteHeader({ paused, current }: { paused: boolean; current: stri
             <ThemeToggle />
           </div>
           <PauseToggle paused={paused} />
+          <SignOut />
         </div>
       </aside>
 
@@ -109,6 +121,7 @@ export function SiteHeader({ paused, current }: { paused: boolean; current: stri
             </span>
             <ThemeToggle />
             <PauseToggle paused={paused} />
+            <SignOut />
           </div>
         </div>
         <nav

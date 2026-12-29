@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { addContact, firstBusinessId, SalesError } from "@/lib/sales/pipeline";
+import { guarded } from "@/lib/auth/guard";
 
 // POST {email, name, company?, role?, consent_basis, source_url?, deal_value_usd?}
 // from the Pipeline page. With deal_value_usd it also opens a deal in Qualified.
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   try {
     const value = body.deal_value_usd === undefined || body.deal_value_usd === "" ? undefined : Number(body.deal_value_usd);
@@ -14,3 +15,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status });
   }
 }
+
+export const POST = guarded(handlePost);

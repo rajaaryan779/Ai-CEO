@@ -7,7 +7,8 @@
     "dev:fresh": "node -e \"require('node:fs').rmSync('.next/dev', { recursive: true, force: true })\" && next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test \"tests/**/*.test.mjs\" && node scripts/run-checks.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -29,10 +30,10 @@
     "three": "^0.187.0",
     "tw-animate-css": "^1.4.0",
     "unpdf": "^3.0.0",
-    "workflow": "^5.8.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@netlify/functions": "^7.1.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

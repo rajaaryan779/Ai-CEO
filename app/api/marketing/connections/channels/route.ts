@@ -4,13 +4,14 @@ import { getServiceSupabase } from "@/lib/supabase/admin";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { isMaskedSecretPlaceholder } from "@/lib/marketing/connector-schemas";
 import { discoverPlatformChannels } from "@/lib/marketing/channel-discovery";
+import { guarded } from "@/lib/auth/guard";
 
 const RequestSchema = z.object({
   platform: z.string().trim().min(1).max(60),
   config: z.record(z.string(), z.unknown()).default({}),
 });
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   const parsed = RequestSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "invalid request" }, { status: 400 });
@@ -48,3 +49,5 @@ export async function POST(request: Request) {
   const result = await discoverPlatformChannels(parsed.data.platform, merged);
   return NextResponse.json(result);
 }
+
+export const POST = guarded(handlePost);

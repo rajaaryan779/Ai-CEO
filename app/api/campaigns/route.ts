@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { CampaignError, createCampaign } from "@/lib/campaigns/flow";
+import { guarded } from "@/lib/auth/guard";
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const campaign = await createCampaign(await request.json().catch(() => null));
     return NextResponse.json({ campaign });
@@ -10,3 +11,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: (err as Error).message }, { status });
   }
 }
+
+export const POST = guarded(handlePost);

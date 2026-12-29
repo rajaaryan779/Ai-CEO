@@ -10,10 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SiteHeader } from "@/components/site-header";
 import { AddRuleForm, DeleteRuleButton, GovernanceForm } from "@/components/rules-forms";
+import { requirePageSession } from "@/lib/auth/page";
 
 export const dynamic = "force-dynamic";
 
 export default async function RulesPage() {
+  await requirePageSession();
   const supabase = getSupabase();
   const { data: business } = await supabase
     .from("businesses")

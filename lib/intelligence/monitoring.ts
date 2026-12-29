@@ -1,6 +1,6 @@
 // Pure logic for the Intelligence Bot's scheduled monitoring run
 // (workflows/intelligence.ts): what to check, how to summarise it, and whether
-// a daily loop is still the current one. No I/O here; see monitoring.check.mjs.
+// the daily run is due. No I/O here; see monitoring.check.mjs.
 
 export const MONITOR_STATE_EVENT = "intelligence_monitor";
 export const MONITOR_INTERVAL = "24h";
@@ -11,8 +11,8 @@ export type MonitorCall = { tool: MonitorTool; params: Record<string, unknown> }
 // problems: data the check could not get (unreachable sites, unread sitemap files,
 // source errors); a check with problems ran but is not counted as ok.
 export type MonitorOutcome = { tool: MonitorTool; subject: string; ok: boolean; summary: string; problems?: number };
-// Latest intelligence_monitor event payload; the loop whose loop_id it names is the only live one.
-export type MonitorState = { enabled?: boolean; loop_id?: string | null } | null | undefined;
+// Latest intelligence_monitor event payload.
+export type MonitorState = { enabled?: boolean } | null | undefined;
 
 const PLACEHOLDER_NAMES = new Set([
   "", "business", "my business", "your business", "new business", "company", "my company", "your company",
@@ -72,6 +72,9 @@ export function summarizeRun(outcomes: MonitorOutcome[]): string {
   return `Monitoring: ${ok}/${outcomes.length} checks ok${partial ? `, ${partial} partial` : ""}. ${lines.join(" | ")}`.slice(0, 2000);
 }
 
-export function isCurrentLoop(state: MonitorState, loopId: string): boolean {
-  return state?.enabled === true && state.loop_id === loopId;
+// Turning monitoring on starts a run itself, so the sweep leaves the first hour alone.
+export function monitorDue(state: MonitorState, stateAt: string | null, lastRunAt: string | null, now = Date.now()): boolean {
+  if (state?.enabled !== true) return false;
+  if (stateAt && now - Date.parse(stateAt) < 36e5) return false;
+  return !lastRunAt || now - Date.parse(lastRunAt) >= 24 * 36e5;
 }
