@@ -42,9 +42,9 @@ for (const job of [
   { kind: "objective", objectiveId: "o1", taskIds: ["t1", "t2"] },
   { kind: "executives", ids: ["cfo", "coo", "chief_of_staff"] },
   { kind: "lessons" },
-  { kind: "chosen_tool", taskId: "t1", tool: "audit_technical_seo", params: { url: "https://example.com" } },
-  { kind: "task_ended", taskId: "t1" },
-  { kind: "ceo_review", objectiveId: "o1", note: "" },
+  { kind: "chosenTool", taskId: "t1", tool: "audit_technical_seo", params: { url: "https://example.com" } },
+  { kind: "taskEnded", taskId: "t1" },
+  { kind: "ceoReview", objectiveId: "o1", note: "" },
   { kind: "monitor", businessId: "b1", trigger: "scheduled" },
 ]) {
   test(`accepts a ${job.kind} job`, () => assert.deepEqual(parseJob(job), job));

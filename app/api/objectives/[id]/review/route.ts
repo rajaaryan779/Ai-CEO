@@ -22,7 +22,7 @@ async function handlePost(request: Request, { params }: { params: Promise<{ id: 
   // Optional: the founder's answer to the CEO's question.
   const body = (await request.json().catch(() => null)) as { note?: unknown } | null;
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 2000) : "";
-  await enqueue({ kind: "ceo_review", objectiveId: id, note });
+  await enqueue({ kind: "ceoReview", objectiveId: id, note });
   return NextResponse.json({ started: true });
 }
 

@@ -23,6 +23,15 @@ export function isAllowedEmail(email: unknown, env: AuthEnv): boolean {
 }
 
 // Without a long secret and at least one allowed email nobody gets in (fail closed).
+// `npm run dev` with no sign-in settings works as it did before there was a sign-in.
+// Never in a build, never hosted, and only for a request addressed to this computer
+// (the Host header, which another website cannot set, so DNS rebinding gets nothing).
+export function localOpen(env: AuthEnv, host: string | null | undefined): boolean {
+  if (env.NODE_ENV !== "development" || env.NETLIFY || env.SITE_ID || env.AWS_LAMBDA_FUNCTION_NAME) return false;
+  if (env.SESSION_SECRET || env.ALLOWED_EMAILS) return false;
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host ?? "");
+}
+
 export function authConfigured(env: AuthEnv): boolean {
   return (env.SESSION_SECRET ?? "").length >= MIN_SECRET_LENGTH && allowedEmails(env).size > 0;
 }

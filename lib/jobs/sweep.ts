@@ -2,22 +2,20 @@ import { getSupabase } from "@/lib/supabase/server";
 import { expireOverdueApprovals } from "@/lib/policy/approvals";
 import { campaignMidpoint, campaignReadout } from "@/lib/campaigns/flow";
 import { campaignStep } from "@/lib/jobs/due";
+import { startDueMonitoring } from "@/lib/jobs/monitor";
 import { taskEndedWorkflow } from "@/workflows/task-run";
-import { runMonitoringIfDue } from "@/workflows/intelligence";
 
-// Replaces the durable sleeps: a scheduled run expires unanswered approvals and
-// does each campaign's halfway check and end readout, and the daily monitoring.
-export async function sweep(): Promise<{ expired: number; midpoints: number; readouts: number; monitored: number }> {
+// Replaces the durable sleeps: a scheduled run expires unanswered approvals (and
+// lets the CEO review the goal), does each campaign's halfway check and end
+// readout, and starts the day's monitoring.
+export async function sweep(): Promise<{ expired: number; midpoints: number; readouts: number; monitors: number }> {
   const supabase = getSupabase();
-  const done = { expired: 0, midpoints: 0, readouts: 0, monitored: 0 };
+  const done = { expired: 0, midpoints: 0, readouts: 0, monitors: 0 };
 
   const { data: businesses } = await supabase.from("businesses").select("id");
   for (const b of businesses ?? []) {
-    const expired = await expireOverdueApprovals(b.id);
-    done.expired += expired.length;
-    // The goal may be finished now, so the CEO gets to review it.
-    for (const taskId of expired) await taskEndedWorkflow(taskId);
-    if (await runMonitoringIfDue(b.id)) done.monitored++;
+    done.expired += await expireOverdueApprovals(b.id, taskEndedWorkflow);
+    if (await startDueMonitoring(b.id)) done.monitors++;
   }
 
   const { data: campaigns } = await supabase.from("campaigns").select("id, status, approved_at, end_date").eq("status", "approved");

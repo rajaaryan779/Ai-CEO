@@ -9,10 +9,15 @@ export const JOBS_PATH = "/.netlify/functions/jobs-background";
 // server's own settings, never from the request, so the secret can't be sent elsewhere.
 export async function enqueue(job: Job): Promise<void> {
   if (!isServerless()) {
-    after(async () => {
+    const run = async () => {
       const { runJob } = await import("@/lib/jobs/run");
       await runJob(job);
-    });
+    };
+    try {
+      after(run);
+    } catch {
+      void run(); // no request to wait for: the local timer (instrumentation.ts)
+    }
     return;
   }
   const base = process.env.JOBS_BASE_URL || process.env.URL;

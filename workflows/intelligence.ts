@@ -4,16 +4,13 @@ import { intelligenceSignalTools } from "@/lib/tools/intelligence-signals";
 import { seoTools } from "@/lib/tools/seo";
 import { parseProfile } from "@/lib/company/profile";
 import {
-  MONITOR_STATE_EVENT,
   PRICING_CAP,
   dataProblems,
-  monitorDue,
   monitoringPlan,
   subjectOf,
   summarizeRun,
   type MonitorCall,
   type MonitorOutcome,
-  type MonitorState,
 } from "@/lib/intelligence/monitoring";
 
 // The checks are model-free: crawler, sitemaps, pricing HTML, Google News RSS + GDELT, and our own key pages.
@@ -85,17 +82,4 @@ export async function refreshIntelligenceWorkflow(businessId: string, trigger: "
   for (const call of plan.calls) outcomes.push(await runCheckStep(businessId, call));
   const summary = await reportStep(businessId, trigger, outcomes);
   return { businessId, summary };
-}
-
-// Daily monitoring, called by the sweep (lib/jobs/sweep.ts): runs when it is on and a day has passed.
-export async function runMonitoringIfDue(businessId: string): Promise<boolean> {
-  const latest = (type: string) =>
-    getSupabase().from("events").select("payload, created_at").eq("business_id", businessId).eq("type", type).order("created_at", { ascending: false }).limit(1);
-  const [{ data: state }, { data: last }] = await Promise.all([
-    latest(MONITOR_STATE_EVENT).maybeSingle(),
-    latest("intelligence_refresh").eq("payload->>trigger", "scheduled").maybeSingle(),
-  ]);
-  if (!monitorDue(state?.payload as MonitorState, state?.created_at ?? null, last?.created_at ?? null)) return false;
-  await refreshIntelligenceWorkflow(businessId, "scheduled");
-  return true;
 }

@@ -5,9 +5,9 @@ export type Job =
   | { kind: "approve"; taskId: string }
   | { kind: "executives"; ids: string[] }
   | { kind: "lessons" }
-  | { kind: "chosen_tool"; taskId: string; tool: string; params: Record<string, unknown> }
-  | { kind: "task_ended"; taskId: string }
-  | { kind: "ceo_review"; objectiveId: string; note: string }
+  | { kind: "chosenTool"; taskId: string; tool: string; params: Record<string, unknown> }
+  | { kind: "taskEnded"; taskId: string }
+  | { kind: "ceoReview"; objectiveId: string; note: string }
   | { kind: "monitor"; businessId: string; trigger: "manual" | "scheduled" };
 
 const EXECUTIVES = new Set(["cfo", "coo", "chief_of_staff", "marketing"]);
@@ -24,7 +24,7 @@ export function parseJob(input: unknown): Job | null {
         : null;
     case "task":
     case "approve":
-    case "task_ended":
+    case "taskEnded":
       return id(j.taskId) ? { kind: j.kind, taskId: j.taskId } : null;
     case "executives":
       return Array.isArray(j.ids) && j.ids.length > 0 && j.ids.length <= 4 && j.ids.every((v) => EXECUTIVES.has(v as string))
@@ -32,14 +32,19 @@ export function parseJob(input: unknown): Job | null {
         : null;
     case "lessons":
       return { kind: "lessons" };
-    case "chosen_tool":
-      return id(j.taskId) && typeof j.tool === "string" && /^[a-z_]{1,64}$/.test(j.tool) && j.params && typeof j.params === "object" && !Array.isArray(j.params)
-        ? { kind: "chosen_tool", taskId: j.taskId, tool: j.tool, params: j.params as Record<string, unknown> }
+    case "chosenTool":
+      return id(j.taskId) && typeof j.tool === "string" && /^[a-z0-9_]{1,64}$/.test(j.tool) &&
+        j.params !== null && typeof j.params === "object" && !Array.isArray(j.params)
+        ? { kind: "chosenTool", taskId: j.taskId, tool: j.tool, params: j.params as Record<string, unknown> }
         : null;
-    case "ceo_review":
-      return id(j.objectiveId) && typeof j.note === "string" && j.note.length <= 2000 ? { kind: "ceo_review", objectiveId: j.objectiveId, note: j.note } : null;
+    case "ceoReview":
+      return id(j.objectiveId) && typeof j.note === "string" && j.note.length <= 2000
+        ? { kind: "ceoReview", objectiveId: j.objectiveId, note: j.note }
+        : null;
     case "monitor":
-      return id(j.businessId) && (j.trigger === "manual" || j.trigger === "scheduled") ? { kind: "monitor", businessId: j.businessId, trigger: j.trigger } : null;
+      return id(j.businessId) && (j.trigger === "manual" || j.trigger === "scheduled")
+        ? { kind: "monitor", businessId: j.businessId, trigger: j.trigger }
+        : null;
     default:
       return null;
   }

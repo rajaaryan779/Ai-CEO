@@ -7,7 +7,7 @@ async function handlePost(_request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   try {
     const result = await resolveApproval(id, false);
-    await enqueue({ kind: "task_ended", taskId: id });
+    await enqueue({ kind: "taskEnded", taskId: id });
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });

@@ -17,9 +17,10 @@ for (const file of clientFiles) {
   });
 }
 
-test("only the sign-in route uses the public database key", () => {
+test("only the sign-in route, and a development copy, use the public database key", () => {
   const users = sources.filter((f) => read(f).includes("process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY"));
-  assert.deepEqual(users, ["app/api/auth/login/route.ts"]);
+  assert.deepEqual(users, ["app/api/auth/login/route.ts", "lib/supabase/server.ts"]);
+  assert.match(read("lib/supabase/server.ts"), /NODE_ENV === "development" \? process\.env\.NEXT_PUBLIC_SUPABASE_ANON_KEY : undefined/);
 });
 
 const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n")

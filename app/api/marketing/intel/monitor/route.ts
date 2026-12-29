@@ -3,6 +3,7 @@ import { enqueue } from "@/lib/jobs/queue";
 import { getSupabase } from "@/lib/supabase/server";
 import { getPrimaryBusiness } from "@/lib/marketing/workspace";
 import { MONITOR_INTERVAL, MONITOR_STATE_EVENT } from "@/lib/intelligence/monitoring";
+import { claimScheduledRun } from "@/lib/jobs/monitor";
 import { guarded } from "@/lib/auth/guard";
 
 // Intelligence Bot scheduled monitoring.
@@ -51,8 +52,9 @@ async function handlePost(request: Request) {
       return NextResponse.json({ started: true });
     }
     if (body.action === "enable") {
-      // Runs once now; the sweep (lib/jobs/sweep.ts) repeats it daily.
       await setState(business.id, { enabled: true });
+      // The first check runs now; lib/jobs/sweep.ts starts each daily one after it.
+      await claimScheduledRun(business.id);
       await enqueue({ kind: "monitor", businessId: business.id, trigger: "scheduled" });
       return NextResponse.json({ enabled: true });
     }
@@ -78,7 +80,5 @@ async function handleDelete() {
 }
 
 export const GET = guarded(handleGet);
-
 export const POST = guarded(handlePost);
-
 export const DELETE = guarded(handleDelete);

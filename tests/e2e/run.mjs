@@ -118,7 +118,7 @@ for (const name of ["SUPABASE_SERVICE_ROLE_KEY", "SESSION_SECRET"]) {
 }
 for (const endpoint_url of ["http://169.254.169.254/latest", "https://127.0.0.1/v1", "http://localhost:55321/v1"]) {
   const out = await (await post("/api/marketing/models/discover", { provider: "custom", endpoint_url, force_refresh: true })).json();
-  check(`cannot fetch ${endpoint_url}`, out.ok === false && /not allowed/.test(out.error ?? ""), JSON.stringify(out).slice(0, 120));
+  check(`cannot fetch ${endpoint_url}`, out.ok !== true && /not allowed|public https|only allowed in development/.test(out.error ?? ""), JSON.stringify(out).slice(0, 120));
 }
 
 // 6. A real flow with no AI: a due post waits for approval, is approved once, and only dry-runs.

@@ -95,7 +95,12 @@ export function AgentAssetsPanel({
   const [documents, setDocuments] = useState<AssetDocument[]>([]);
   const [media, setMedia] = useState<AssetMedia[]>([]);
   const [notifications, setNotifications] = useState<AgentNotification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const query = new URLSearchParams({
+    department: fixedDepartment ?? department,
+    agent_key: fixedAgentKey ?? agentKey,
+  }).toString();
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+  const loading = loadedQuery !== query;
   const [showAllDocs, setShowAllDocs] = useState(false);
   const [activeTab, setActiveTab] = useState<"documents" | "media" | "chat">(mode === "media" ? "media" : "documents");
 
@@ -109,12 +114,7 @@ export function AgentAssetsPanel({
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    const params = new URLSearchParams({
-      department: fixedDepartment ?? department,
-      agent_key: fixedAgentKey ?? agentKey,
-    });
-    fetch(`/api/assets?${params.toString()}`)
+    fetch(`/api/assets?${query}`)
       .then((r) => r.json())
       .then((json: { documents?: AssetDocument[]; media?: AssetMedia[]; notifications?: AgentNotification[] }) => {
         if (!active) return;
@@ -124,12 +124,12 @@ export function AgentAssetsPanel({
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setLoadedQuery(query);
       });
     return () => {
       active = false;
     };
-  }, [department, agentKey, fixedDepartment, fixedAgentKey]);
+  }, [query]);
 
   const showChat = Boolean(chat) && mode === "both" && activeTab === "chat";
   const showDocs = mode === "documents" || (mode === "both" && activeTab === "documents");

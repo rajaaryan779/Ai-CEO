@@ -4,6 +4,7 @@ import { planForObjective } from "@/lib/agents/ceo";
 import { reviewObjective } from "@/lib/agents/ceo-review";
 import { sortTasksByPriority } from "@/lib/agents/priority";
 import { replanAllowed } from "@/lib/agents/handoff";
+import { enqueue } from "@/lib/jobs/queue";
 
 // Task execution. Runs inside lib/jobs/run.ts: after the response locally, in a
 // background function on Netlify. A held action is expired by lib/jobs/sweep.ts.
@@ -118,25 +119,31 @@ async function runChain(taskId: string, first?: TaskRun): Promise<string[]> {
   return replanned;
 }
 
-// One model call at a time, highest priority first.
-// Replanned tasks join the end of the same queue. When it is empty the CEO reviews the
-// results and may add the next round (at most MAX_CEO_ROUNDS, lib/agents/ceo-loop.ts).
+// One model call at a time, highest priority first. Replanned tasks join the end of
+// the same queue. When it is empty the CEO reviews the results and may add the next
+// round (at most MAX_CEO_ROUNDS, lib/agents/ceo-loop.ts), which runs as its own job
+// so that one job stays inside the background function's time limit.
 export async function runObjectiveWorkflow(objectiveId: string, taskIds: string[]) {
-  let next = taskIds;
-  while (next.length) {
-    const queue = await prioritizeTaskIdsStep(next);
-    for (let i = 0; i < queue.length; i++) queue.push(...(await runChain(queue[i])));
-    next = await ceoReviewStep(objectiveId);
-  }
+  const queue = await prioritizeTaskIdsStep(taskIds);
+  for (let i = 0; i < queue.length; i++) queue.push(...(await runChain(queue[i])));
+  await startRound(objectiveId, await ceoReviewStep(objectiveId));
+}
+
+async function startRound(objectiveId: string, taskIds: string[]) {
+  if (taskIds.length) await enqueue({ kind: "objective", objectiveId, taskIds });
 }
 
 export async function runSingleTaskWorkflow(taskId: string) {
   await startReplanned(taskId, await runChain(taskId));
 }
 
+async function runChosenToolStep(taskId: string, action: { tool: string; params: Record<string, unknown> }) {
+  return (await runChosenTool(taskId, action)).status;
+}
+
 // One tool run by hand from a bot's page (app/api/marketing/bots/[botId]/run).
 export async function runChosenToolWorkflow(taskId: string, action: { tool: string; params: Record<string, unknown> }) {
-  await runChosenTool(taskId, action);
+  await runChosenToolStep(taskId, action);
 }
 
 export async function approveTaskWorkflow(taskId: string) {
@@ -151,7 +158,7 @@ async function objectiveOfStep(taskId: string) {
 async function startReplanned(taskId: string, ids: string[]) {
   if (!ids.length) return closeLoop(taskId);
   const objectiveId = await objectiveOfStep(taskId);
-  if (objectiveId) await runObjectiveWorkflow(objectiveId, ids);
+  if (objectiveId) await startRound(objectiveId, ids);
 }
 
 // The CEO reads the finished goal's results; returns the next round's task ids.
@@ -163,8 +170,7 @@ async function ceoReviewStep(objectiveId: string, byFounder = false, note = "") 
 async function closeLoop(taskId: string) {
   const objectiveId = await objectiveOfStep(taskId);
   if (!objectiveId) return;
-  const next = await ceoReviewStep(objectiveId);
-  if (next.length) await runObjectiveWorkflow(objectiveId, next);
+  await startRound(objectiveId, await ceoReviewStep(objectiveId));
 }
 
 // After a task ended outside a run: a person marked it done, the founder rejected it, or its approval expired.
@@ -174,6 +180,5 @@ export async function taskEndedWorkflow(taskId: string) {
 
 // The founder answered the CEO, or pressed "Review now", on the CEO's page.
 export async function ceoReviewWorkflow(objectiveId: string, note = "") {
-  const next = await ceoReviewStep(objectiveId, true, note);
-  if (next.length) await runObjectiveWorkflow(objectiveId, next);
+  await startRound(objectiveId, await ceoReviewStep(objectiveId, true, note));
 }

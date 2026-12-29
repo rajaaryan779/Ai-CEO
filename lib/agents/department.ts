@@ -402,6 +402,7 @@ export async function runChosenTool(taskId: string, action: { tool: string; para
   const objective = task.objectives as unknown as { business_id: string; businesses: { status: string } };
   const businessId = objective.business_id;
   const botId = (task.bot_id as string | null) ?? String(task.description).match(/\[bot:([a-z_]+)\]/)?.[1] ?? "";
+  // Claim it, as runDeptTask does: a repeated job does not run the tool twice.
   const { data: claimed } = await supabase.from("tasks").update({ status: "running" }).eq("id", taskId).eq("status", "queued").select("id");
   if (!claimed?.length) throw new Error("task is already being run");
   try {

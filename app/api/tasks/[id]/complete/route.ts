@@ -13,7 +13,7 @@ async function handlePost(request: Request, { params }: { params: Promise<{ id: 
   }
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : "";
   const result = await completeHumanTask(id, outcome, note);
-  if (result.status === 200) await enqueue({ kind: "task_ended", taskId: id });
+  if (result.status === 200) await enqueue({ kind: "taskEnded", taskId: id });
   return NextResponse.json(result.body, { status: result.status });
 }
 

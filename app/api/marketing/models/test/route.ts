@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { guardedFetch } from "@/lib/net/outbound";
 import { discoverModels, type SecretProvider } from "@/lib/marketing/model-discovery";
 import { resolveRequestKey } from "@/lib/marketing/request-key";
 import { providerErrorMessage } from "@/lib/agents/provider-error";
-import { guardedFetch } from "@/lib/net/outbound";
 import { guarded } from "@/lib/auth/guard";
 
 const TestSchema = z.object({

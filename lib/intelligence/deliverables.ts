@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DOC_EXTENSION, docFormat, renderDocument, type DocFormat } from "./doc-format.ts";
 import os from "node:os";
 import { isServerless } from "../jobs/secret.ts";
+import { DOC_EXTENSION, docFormat, renderDocument, type DocFormat } from "./doc-format.ts";
 
 export type DeliverableFile = {
   filename: string;

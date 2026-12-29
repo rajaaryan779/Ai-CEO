@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { endpointUrlError } from "./endpoint-guard.ts";
 import { guardedFetch } from "../net/outbound.ts";
+import { endpointUrlError } from "./endpoint-guard.ts";
 
 export type SecretProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "nvidia" | "deepseek" | "custom";
 

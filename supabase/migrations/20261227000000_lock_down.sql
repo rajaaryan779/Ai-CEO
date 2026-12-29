@@ -1,3 +1,5 @@
+-- DO NOT run this on a database your team still shares until everyone has pulled the
+-- code with sign-in and set SUPABASE_SERVICE_ROLE_KEY: older copies stop working at once.
 -- Closes the database to the public (anon) key. Until now most tables had no row
 -- level security, so anyone holding that key could read and change everything.
 -- After this, only the server's service role key can reach the data. Run it last,

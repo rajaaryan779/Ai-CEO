@@ -11,8 +11,6 @@ export type MonitorCall = { tool: MonitorTool; params: Record<string, unknown> }
 // problems: data the check could not get (unreachable sites, unread sitemap files,
 // source errors); a check with problems ran but is not counted as ok.
 export type MonitorOutcome = { tool: MonitorTool; subject: string; ok: boolean; summary: string; problems?: number };
-// Latest intelligence_monitor event payload.
-export type MonitorState = { enabled?: boolean } | null | undefined;
 
 const PLACEHOLDER_NAMES = new Set([
   "", "business", "my business", "your business", "new business", "company", "my company", "your company",
@@ -70,11 +68,4 @@ export function summarizeRun(outcomes: MonitorOutcome[]): string {
   const partial = outcomes.filter((o) => o.ok && o.problems).length;
   const lines = outcomes.map((o) => `${status(o)}${o.tool} (${o.subject}): ${o.summary}`);
   return `Monitoring: ${ok}/${outcomes.length} checks ok${partial ? `, ${partial} partial` : ""}. ${lines.join(" | ")}`.slice(0, 2000);
-}
-
-// Turning monitoring on starts a run itself, so the sweep leaves the first hour alone.
-export function monitorDue(state: MonitorState, stateAt: string | null, lastRunAt: string | null, now = Date.now()): boolean {
-  if (state?.enabled !== true) return false;
-  if (stateAt && now - Date.parse(stateAt) < 36e5) return false;
-  return !lastRunAt || now - Date.parse(lastRunAt) >= 24 * 36e5;
 }

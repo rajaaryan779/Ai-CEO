@@ -1,6 +1,6 @@
 // Who may reach what. Used by proxy.ts for every request and by guarded() on
 // every API route, so a route stays closed even if the proxy is not run.
-import { authConfigured, readCookie, SESSION_COOKIE, verifySession, type AuthEnv } from "./session.ts";
+import { authConfigured, localOpen, readCookie, SESSION_COOKIE, verifySession, type AuthEnv } from "./session.ts";
 
 export type GateRequest = {
   pathname: string;
@@ -9,6 +9,8 @@ export type GateRequest = {
   origin?: string | null;
   host?: string | null;
   fetchSite?: string | null;
+  // The Host header itself, never a forwarded one: for localOpen only.
+  localHost?: string | null;
 };
 
 export type GateResult = "allow" | "login" | "unauthorized" | "forbidden" | "unconfigured";
@@ -50,7 +52,12 @@ export function gate(req: GateRequest, env: AuthEnv, now = Date.now()): GateResu
     if (path === "/api/auth/login" && !sameOrigin(req)) return "forbidden";
     return "allow";
   }
-  if (!authConfigured(env)) return "unconfigured";
+  if (!authConfigured(env)) {
+    if (!localOpen(env, req.localHost)) return "unconfigured";
+    // A browser names the page that sent a write; another website's page is still refused.
+    if (!SAFE_METHODS.has(method) && (req.origin || req.fetchSite) && !sameOrigin(req)) return "forbidden";
+    return "allow";
+  }
   const email = verifySession(readCookie(req.cookie, SESSION_COOKIE), env, now);
   if (!email) return path.startsWith("/api/") || !SAFE_METHODS.has(method) ? "unauthorized" : "login";
   if (!SAFE_METHODS.has(method) && !sameOrigin(req)) return "forbidden";
@@ -67,6 +74,7 @@ export function gateRequest(request: Request, env: AuthEnv, now = Date.now()): G
       origin: h.get("origin"),
       host: h.get("x-forwarded-host") ?? h.get("host") ?? new URL(request.url).host,
       fetchSite: h.get("sec-fetch-site"),
+      localHost: h.get("host") ?? new URL(request.url).host,
     },
     env,
     now,

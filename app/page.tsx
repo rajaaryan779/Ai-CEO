@@ -64,8 +64,8 @@ import { TeamStrip } from "@/components/team-strip";
 import { OrgMap } from "@/components/org-map";
 import { AgentAssetsPanel } from "@/components/agent-assets-panel";
 import { KnowledgeBase } from "@/components/knowledge/knowledge-base";
-import { eventSummary } from "@/lib/event-summary";
 import { requirePageSession } from "@/lib/auth/page";
+import { eventSummary } from "@/lib/event-summary";
 
 // For these, a rise is bad news.
 const LOWER_IS_BETTER = new Set<string>([]);

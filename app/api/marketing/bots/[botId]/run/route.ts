@@ -169,7 +169,7 @@ async function handlePost(request: Request, context: Ctx) {
     .single();
   if (error || !task) return NextResponse.json({ error: error?.message ?? "could not start the run" }, { status: 500 });
   try {
-    await enqueue({ kind: "chosen_tool", taskId: task.id as string, tool, params });
+    await enqueue({ kind: "chosenTool", taskId: task.id, tool, params });
   } catch (err) {
     const reason = `could not start: ${err instanceof Error ? err.message : String(err)}`;
     await getSupabase().from("tasks").update({ status: "failed", result: { ok: false, reason } }).eq("id", task.id);
@@ -179,5 +179,4 @@ async function handlePost(request: Request, context: Ctx) {
 }
 
 export const GET = guarded(handleGet);
-
 export const POST = guarded(handlePost);

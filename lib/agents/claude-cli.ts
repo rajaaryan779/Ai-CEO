@@ -111,7 +111,8 @@ const LEAN_ARGS = [
 
 async function runClaude(prompt: string, tier: ModelTier = "sonnet"): Promise<{ result: string; costUsd: number; usage: TokenUsage }> {
   // A hosted server has no logged-in Claude Code: use the API key set on the server.
-  if (process.env.ANTHROPIC_API_KEY) return runAnthropicApi(prompt, process.env.ANTHROPIC_API_KEY);
+  // In development the local Claude Code is used, as before, even if a key is set.
+  if (process.env.ANTHROPIC_API_KEY && process.env.NODE_ENV !== "development") return runAnthropicApi(prompt, process.env.ANTHROPIC_API_KEY);
   if (isServerless()) {
     throw new Error("Live AI is off on the hosted app: set ANTHROPIC_API_KEY on the server, or save an API key on the agent");
   }

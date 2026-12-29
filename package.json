@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "dev:fresh": "node -e \"require('node:fs').rmSync('.next/dev', { recursive: true, force: true })\" && next dev",
+    "dev": "next dev -H 127.0.0.1",
+    "dev:fresh": "node -e \"require('node:fs').rmSync('.next/dev', { recursive: true, force: true })\" && next dev -H 127.0.0.1",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

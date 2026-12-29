@@ -4,7 +4,7 @@ import { deniedResponse, gateRequest } from "@/lib/auth/gate";
 
 export function proxy(request: NextRequest) {
   // "Is the app up?" checks ask for "/" with HEAD, the desktop preview about every second.
-  // Answer them here: they learn nothing, and rendering the home page runs a dozen queries.
+  // Answered empty: it renders nothing and reads nothing, so it needs no sign-in.
   if (request.method === "HEAD" && request.nextUrl.pathname === "/") return new NextResponse(null, { status: 200 });
   const result = gateRequest(request, process.env);
   return result === "allow" ? NextResponse.next() : deniedResponse(result, request.url);

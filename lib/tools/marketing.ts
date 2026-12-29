@@ -217,6 +217,8 @@ export async function plan_seo_refresh(params: Record<string, unknown>, ctx?: To
 
   const page = await readPage(url);
   if (page.status >= 400) throw new Error(`could not read ${url} (${page.status})`);
+  // readPage re-checks every redirect hop is public; this keeps it on our own site too.
+  if (!sameSite(page.url, website)) throw new Error(`url must be an https page on ${website}`);
   const ready = scoreReadiness(page, { brand: business.name, keyword: keyword || undefined });
   const h2 = page.headings.filter((h) => h.level === 2).map((h) => h.text).slice(0, 25);
   const own = new Set(page.internal_links.map((l) => l.href)).size;

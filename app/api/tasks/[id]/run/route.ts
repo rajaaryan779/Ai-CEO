@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase/server";
-import { isUuid, taskGate } from "@/lib/api/guards";
 import { enqueue } from "@/lib/jobs/queue";
 import { guarded } from "@/lib/auth/guard";
+import { getSupabase } from "@/lib/supabase/server";
+import { isUuid, taskGate } from "@/lib/api/guards";
 
 async function handlePost(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

@@ -65,10 +65,12 @@ export function ThreeOffice({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const overlayRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const onOpenAgentRef = useRef(onOpenAgent);
-  onOpenAgentRef.current = onOpenAgent;
 
   const botsRef = useRef(bots);
-  botsRef.current = bots;
+  useEffect(() => {
+    botsRef.current = bots;
+    onOpenAgentRef.current = onOpenAgent;
+  });
 
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const hoveredIdRef = useRef<string | null>(null);

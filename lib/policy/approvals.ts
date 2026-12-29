@@ -49,9 +49,9 @@ export async function expireApproval(taskId: string) {
   return true;
 }
 
-// Expires every held action past the time limit and returns the ids of those tasks.
+// Expires every held action past the time limit and returns how many there were.
 // Age counts from the policy decision that held the task.
-export async function expireOverdueApprovals(businessId: string) {
+export async function expireOverdueApprovals(businessId: string, onExpired?: (taskId: string) => Promise<void>) {
   const supabase = getSupabase();
   const ttl = await ttlFor(businessId);
   const { data: pending } = await supabase
@@ -59,7 +59,7 @@ export async function expireOverdueApprovals(businessId: string) {
     .select("id, created_at, objectives!inner(business_id)")
     .eq("objectives.business_id", businessId)
     .eq("status", "needs_approval");
-  if (!pending?.length) return [];
+  if (!pending?.length) return 0;
 
   const { data: holds } = await supabase
     .from("events")
@@ -71,10 +71,13 @@ export async function expireOverdueApprovals(businessId: string) {
     .eq("type", "policy_decision")
     .order("created_at", { ascending: false });
 
-  const expired: string[] = [];
+  let expired = 0;
   for (const t of pending) {
     const heldAt = holds?.find((h) => h.task_id === t.id)?.created_at ?? t.created_at;
-    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) expired.push(t.id as string);
+    if (Date.now() - Date.parse(heldAt) > ttl * HOUR && (await expireApproval(t.id))) {
+      expired++;
+      await onExpired?.(t.id);
+    }
   }
   return expired;
 }

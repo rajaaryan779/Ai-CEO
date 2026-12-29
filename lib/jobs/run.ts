@@ -1,10 +1,10 @@
 import {
-  approveTaskWorkflow,
-  ceoReviewWorkflow,
-  runChosenToolWorkflow,
   runObjectiveWorkflow,
   runSingleTaskWorkflow,
+  approveTaskWorkflow,
+  runChosenToolWorkflow,
   taskEndedWorkflow,
+  ceoReviewWorkflow,
 } from "@/workflows/task-run";
 import { refreshIntelligenceWorkflow } from "@/workflows/intelligence";
 import { runExecutivesWorkflow } from "@/workflows/executives";
@@ -19,9 +19,9 @@ export async function runJob(job: Job): Promise<void> {
     else if (job.kind === "task") await runSingleTaskWorkflow(job.taskId);
     else if (job.kind === "approve") await approveTaskWorkflow(job.taskId);
     else if (job.kind === "executives") await runExecutivesWorkflow(job.ids as ReviewerId[]);
-    else if (job.kind === "chosen_tool") await runChosenToolWorkflow(job.taskId, { tool: job.tool, params: job.params });
-    else if (job.kind === "task_ended") await taskEndedWorkflow(job.taskId);
-    else if (job.kind === "ceo_review") await ceoReviewWorkflow(job.objectiveId, job.note);
+    else if (job.kind === "chosenTool") await runChosenToolWorkflow(job.taskId, { tool: job.tool, params: job.params });
+    else if (job.kind === "taskEnded") await taskEndedWorkflow(job.taskId);
+    else if (job.kind === "ceoReview") await ceoReviewWorkflow(job.objectiveId, job.note);
     else if (job.kind === "monitor") await refreshIntelligenceWorkflow(job.businessId, job.trigger);
     else await distillLessonsWorkflow();
   } catch (err) {

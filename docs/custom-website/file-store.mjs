@@ -1,7 +1,7 @@
 // The simplest store: one JSON file per article. Fine for one server with a normal disk.
 // Hosts such as Vercel and Netlify don't keep written files; use your database there instead.
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { versionOf } from "./receiver.mjs";
 
@@ -15,6 +15,8 @@ export function fileStore({ folder, site }) {
   const fileOf = (id) => join(folder, `${id}.json`);
   const get = async (id) => {
     const text = await readFile(fileOf(id), "utf8").catch(ifMissing(null));
+    // Windows also answers "not there" when the folder is really a file.
+    if (text === null && (await stat(folder).catch(ifMissing(null)))?.isDirectory() === false) throw new Error(`${folder} is not a folder`);
     return text === null ? null : JSON.parse(text);
   };
   const all = async () => {

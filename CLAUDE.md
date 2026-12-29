@@ -45,14 +45,14 @@ Read the matching doc before changing these: `lib/knowledge/` ([`docs/knowledge-
 ## How to work here
 
 1. **Find code with the graph first**: `graphify-out/GRAPH_REPORT.md`, then `graphify query "<question>"` or `graphify explain "<symbol>"`.
-2. **Run the app**: `npm run dev`, or the `ai-ceo-dev` entry in `.claude/launch.json`. It serves http://localhost:3000 and asks you to sign in.
+2. **Run the app**: `npm run dev`, or the `ai-ceo-dev` entry in `.claude/launch.json`. It serves http://localhost:3000, on this computer only, and asks you to sign in when the sign-in settings below are set.
 3. **Check after edits**: `npx tsc --noEmit`, `npm run lint`, `npm test` (or the nearby `node lib/**/*.check.mjs` scripts), then `npm run build`.
 4. **Then run** `graphify update .` and update this file or `AGENTS.md` if what they say has changed.
 
 ## Traps
 
-- **Sign-in** needs `SESSION_SECRET` and `ALLOWED_EMAILS` in `.env.local`, plus an account with that email in Supabase Authentication. New pages call `requirePageSession()`; new route handlers are exported as `guarded(handler)`.
-- **`20261227000000_lock_down.sql`** stops the public database key from reading anything. Code from before the sign-in merge (branch `Sriram`) stops working once it is applied.
+- **Sign-in** turns on with `SESSION_SECRET` and `ALLOWED_EMAILS` in `.env.local`; a build or hosted app always needs both, and `npm run dev` without either has no sign-in. It also needs an account with that email in Supabase Authentication. New pages call `requirePageSession()`; new route handlers are exported as `guarded(handler)`.
+- **`20261227000000_lock_down.sql`** stops the public database key from reading anything. Code from before the sign-in merge (branch `Sriram`) stops working once it is applied, so everyone must have this code and `SUPABASE_SERVICE_ROLE_KEY` first.
 - **Restarting the server** ends any agent work that is running; that task stays `running`.
 - **API-key calls count towards the daily spend cap** (set in the app; $5 when unset) at estimated prices (`lib/agents/pricing.ts`), even on a free key.
 - **An agent's model**: its own saved key if it has one, otherwise the `claude` CLI login on this computer. Agent calls must go through `generateJsonForAgent` / `generateTextForAgent` with `resolveAgentModelConfig`; calling `claude-cli.ts` directly ignores the agent's key.
