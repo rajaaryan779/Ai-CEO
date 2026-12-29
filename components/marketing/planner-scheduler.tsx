@@ -225,7 +225,7 @@ export function PlannerScheduler({
               Channel Cadence &amp; Frequency Caps
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              All times are {settings.timezone}. Scheduling never publishes: a due post waits for your approval.
+              All times are {settings.timezone}. Scheduling never publishes: a due post waits for your approval. On the hosted app, due posts are sent for approval automatically.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

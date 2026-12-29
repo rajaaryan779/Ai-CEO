@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase/server";
 import type { ToolCtx } from "@/lib/agents/registry";
 import { generateJsonForAgent, resolveAgentModelConfig } from "@/lib/agents/llm-adapter";
-import { bookedFrom, loadCalendar, scheduleDrafts } from "@/lib/marketing/schedule";
+import { bookedFrom, loadCalendar, postingTimes, scheduleDrafts } from "@/lib/marketing/schedule";
 import { bookedOn, capFor, capKey, localDay } from "@/lib/marketing/calendar";
 import { companyContext, logCost, type ToolResult } from "@/lib/tools/marketing";
 
@@ -122,7 +122,7 @@ export async function schedule_content(params: Record<string, unknown>, maybeCtx
 export async function review_calendar(params: Record<string, unknown>, maybeCtx?: ToolCtx): Promise<ToolResult> {
   const ctx = need(maybeCtx);
   const days = clamp(params.days, 7, 60, 14);
-  const { items, timeZone, caps } = await loadCalendar(ctx.businessId);
+  const [{ items, timeZone, caps }, times] = await Promise.all([loadCalendar(ctx.businessId), postingTimes(ctx.businessId)]);
   const now = Date.now();
   const open = items.filter((i) => i.status !== "published");
   const ahead = open.filter((i) => i.scheduled_for && Date.parse(i.scheduled_for) >= now && Date.parse(i.scheduled_for) < now + days * 864e5);
@@ -142,9 +142,10 @@ export async function review_calendar(params: Record<string, unknown>, maybeCtx?
       `Next ${days} days: ${ahead.length} booked (${Object.entries(perChannel).map(([c, n]) => `${c} ${n}`).join(", ")}). ` +
       `${overdue.length} overdue, ${unscheduled.length} without a slot, ${needsEdit.length} need an edit` +
       (overCap.length ? `, over the daily cap: ${overCap.join(", ")}` : "") +
-      (empty.length ? `. Nothing booked on ${empty.join(", ")}` : ""),
+      (empty.length ? `. Nothing booked on ${empty.join(", ")}` : "") +
+      `. Posting hours: ${times.channels.map((t) => `${t.channel} ${t.hours.map((h) => `${h}:00`).join(" and ")} (${t.note})`).join("; ")}`,
     data: {
-      handoff: false, time_zone: timeZone, per_channel: perChannel, over_cap: overCap, empty_channels: empty,
+      handoff: false, time_zone: timeZone, per_channel: perChannel, over_cap: overCap, empty_channels: empty, posting_hours: times.channels,
       overdue: overdue.map((i) => ({ content_id: i.id, title: i.title, scheduled_for: i.scheduled_for })),
       unscheduled: unscheduled.map((i) => ({ content_id: i.id, title: i.title, kind: i.kind, channel: i.channel })),
       needs_edit: needsEdit.map((i) => ({ content_id: i.id, title: i.title, reasons: i.gate?.reasons ?? [] })),

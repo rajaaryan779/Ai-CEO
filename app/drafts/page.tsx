@@ -8,6 +8,9 @@ import { DraftEditor } from "@/components/draft-editor";
 import { SiteHeader } from "@/components/site-header";
 import { RealtimeRefresher } from "@/components/realtime-refresher";
 import { requirePageSession } from "@/lib/auth/page";
+import { DraftActions } from "@/components/marketing/draft-actions";
+import { loadOpenings } from "@/lib/marketing/draft-history";
+import { postingTimes } from "@/lib/marketing/schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +29,9 @@ export default async function DraftsPage() {
   if (!business) return <p className="p-10 text-center text-muted-foreground">No business seeded yet.</p>;
 
   const { data: objectives } = await supabase.from("objectives").select("id").eq("business_id", business.id);
-  const [{ data: drafts }, { data: tasks }] = await Promise.all([
+  const [openings, times, { data: drafts }, { data: tasks }] = await Promise.all([
+    loadOpenings(business.id),
+    postingTimes(business.id),
     supabase
       .from("content_items")
       .select("id, kind, channel, title, body, status, seo, gate, created_at")
@@ -52,6 +57,20 @@ export default async function DraftsPage() {
             What the agents have written. Each badge shows its state; nothing goes out without your approval. Check every claim against what the company has actually published.
           </p>
         </header>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Posting times ({times.timeZone})</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-1 text-sm">
+            {times.channels.map((t) => (
+              <p key={t.channel}>
+                <span className="font-medium">{t.channel}</span>: {t.hours.map((h) => `${h}:00`).join(" and ")}{" "}
+                <span className="text-muted-foreground">({t.note})</span>
+              </p>
+            ))}
+          </CardContent>
+        </Card>
 
         {(drafts ?? []).length === 0 && <p className="text-sm text-muted-foreground">No drafts saved yet.</p>}
         {(drafts ?? []).map((d) => (
@@ -89,6 +108,15 @@ export default async function DraftsPage() {
               {["draft", "blocked", "rejected"].includes(d.status) && (
                 <DraftEditor id={d.id} title={d.title} body={d.body} isHtml={d.kind === "article"} />
               )}
+              <DraftActions
+                key={d.body}
+                id={d.id}
+                body={d.body}
+                openings={openings.get(d.id) ?? []}
+                canPick={["draft", "blocked", "rejected"].includes(d.status)}
+                measurable={["social", "newsletter", "article"].includes(d.kind) && ["draft", "approved", "published"].includes(d.status)}
+                published={d.status === "published"}
+              />
             </CardContent>
           </Card>
         ))}

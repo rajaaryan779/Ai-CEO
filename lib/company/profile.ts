@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COLOR_PATTERN, LOGO_MAX_CHARS, LOGO_PATTERN } from "../marketing/brand.ts";
 
 export const STAGES = ["idea", "pre-seed", "seed", "series-a", "growth"] as const;
 
@@ -19,6 +20,14 @@ export const ProfileSchema = z.object({
   north_star_metric: text(64),
   brand_voice: text(500),
   competitors: text(1000),
+  // How slide images look (lib/marketing/brand.ts). Left out of agent prompts.
+  brand_color: z.string().trim().regex(COLOR_PATTERN, { error: "must be a colour like #1d4ed8" }).optional(),
+  accent_color: z.string().trim().regex(COLOR_PATTERN, { error: "must be a colour like #f97316" }).optional(),
+  logo: z
+    .string()
+    .max(LOGO_MAX_CHARS, { error: "keep the logo under 150 KB" })
+    .regex(LOGO_PATTERN, { error: "must be a PNG or JPEG image" })
+    .optional(),
   red_lines: text(2000),
   // Printed in every newsletter footer; send_newsletter refuses without it.
   postal_address: text(300),
@@ -66,7 +75,7 @@ export function parseProfile(input: unknown): { ok: true; profile: Profile } | {
       ok: false,
       error: parsed.error.issues
         .slice(0, 5)
-        .map((i) => `${PROFILE_FIELDS.find((f) => f.key === i.path[0])?.label ?? String(i.path[0])}: ${i.message}`)
+        .map((i) => `${PROFILE_FIELDS.find((f) => f.key === i.path[0])?.label ?? String(i.path[0]).replace("_", " ")}: ${i.message}`)
         .join("; "),
     };
   }

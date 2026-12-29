@@ -35,6 +35,17 @@ export function CompanyForm({
   const burn = Number(values.monthly_burn_usd);
   const runway = values.cash_usd && burn > 0 ? (cash / burn).toFixed(1) : null;
 
+  function pickLogo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 150_000) {
+      return setStatus({ kind: "error", text: "The logo must be a PNG or JPEG under 150 KB" });
+    }
+    const reader = new FileReader();
+    reader.onload = () => setValues((v) => ({ ...v, logo: String(reader.result) }));
+    reader.readAsDataURL(file);
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -164,6 +175,25 @@ export function CompanyForm({
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {field("brand_voice", "Brand voice", { hint: "How you sound to customers, e.g. friendly, plain, no hype" })}
+            <div className="grid grid-cols-2 gap-3">
+              {field("brand_color", "Brand colour", { hint: "Like #1d4ed8. Used on slide images; leave empty for a neutral look" })}
+              {field("accent_color", "Accent colour", { hint: "Optional second colour" })}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="co-logo">Logo for slide images</Label>
+              <Input id="co-logo" type="file" accept="image/png,image/jpeg" onChange={pickLogo} />
+              {values.logo ? (
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a data URI already in the form */}
+                  <img src={values.logo} alt="Saved logo" className="h-10 max-w-40 rounded bg-white object-contain p-1" />
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setValues((v) => ({ ...v, logo: "" }))}>
+                    Remove logo
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">PNG or JPEG under 150 KB. Save the form to keep it.</p>
+              )}
+            </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="co-north_star_metric">North-star metric</Label>
               <select
